@@ -1,0 +1,9 @@
+:root {
+  --ink: #1d2939;
+  --muted: #667085;
+  --line: #e6eaf1;
+  --purple: #6755df;
+  --purple-dark: #5140c5;
+  --danger: #b42318;
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}

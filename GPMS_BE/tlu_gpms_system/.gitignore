@@ -1,0 +1,50 @@
+HELP.md
+target/
+DB_UPDATE/target/
+.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+# Ignore environment-specific Spring Boot configs
+application.properties
+application-*.properties
+application-*.yml
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### VS Code ###
+.vscode/
+
+### MCP Server
+.mcp.json
+
+# Google OAuth2 client secret - never commit
+oauth2GpmsConfig.json
+
+# Báo cáo test: giữ 4 thư mục Integration/NFR/System/Unit_Test_Report trên git (nhờ .gitkeep),
+# còn mọi file và thư mục con bên trong thì không đẩy lên (mỗi máy một bản)
+doc/test_report/*/*
+!doc/test_report/*/.gitkeep
