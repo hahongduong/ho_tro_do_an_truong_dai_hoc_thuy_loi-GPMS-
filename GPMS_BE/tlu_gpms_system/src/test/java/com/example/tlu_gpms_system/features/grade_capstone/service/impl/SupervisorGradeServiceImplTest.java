@@ -41,6 +41,7 @@ import com.example.tlu_gpms_system.testreport.UnitTestCase;
 import com.example.tlu_gpms_system.testreport.UnitTestCase.Type;
 import com.example.tlu_gpms_system.testreport.UtcReportExtension;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -54,6 +55,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
@@ -72,6 +74,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -123,7 +126,22 @@ class SupervisorGradeServiceImplTest {
     private final EvaluationCriteria c2 = criteria(202L, C2_ID, "Chất lượng báo cáo", "40");
     private final Semester semester = semester(template);
 
+    // Mặc định: mọi đề tài đều đã có sinh viên nộp báo cáo final (đủ điều kiện để GVHD chấm).
+    // Test cần đề tài chưa nộp báo cáo thì stub lại bằng stubFinalReportSubmitted(...)
+    @BeforeEach
+    void stubAllFinalReportsSubmitted() {
+        lenient().when(evaluationSheetRepository.findTopicIdsWithSubmittedFinalReport(anyCollection()))
+                .thenAnswer(inv -> new ArrayList<Long>(inv.<Collection<Long>>getArgument(0)));
+    }
+
     // ===== Helper =====
+
+    // Chỉ các đề tài có id trong reportedTopicIds đã nộp báo cáo final
+    private void stubFinalReportSubmitted(Long... reportedTopicIds) {
+        List<Long> reported = List.of(reportedTopicIds);
+        given(evaluationSheetRepository.findTopicIdsWithSubmittedFinalReport(anyCollection()))
+                .willAnswer(inv -> inv.<Collection<Long>>getArgument(0).stream().filter(reported::contains).toList());
+    }
 
     private static Account account(Long id, String firstName, String lastName) {
         return Account.builder().id(id).firstName(firstName).lastName(lastName).build();
@@ -519,7 +537,7 @@ class SupervisorGradeServiceImplTest {
     @Test
     @UnitTestCase(id = "UTC010", method = "getTopics", type = Type.NORMAL,
             precondition = "Lecturer Lê Trung Đức (GV001) advises 3 topics without sheets: " +
-                    "student 2251061001 at stage STAGE_3_OUTLINE_APPROVED (not ready), " +
+                    "student 2251061001 at stage STAGE_3_OUTLINE_APPROVED who has not submitted the final report (not ready), " +
                     "a topic with no student yet (eligible) and student 2251061005 (eligible)",
             input = "semesterPublicId = 01900000-0000-7000-8000-000000000001",
             returns = "Order: 2251061005 (gradable) -> topic without student (gradable, empty code last) -> 2251061001 (not gradable, TOPIC_NOT_READY). " +
@@ -533,6 +551,7 @@ class SupervisorGradeServiceImplTest {
         given(thesisTopicService.getTopicsForSupervisorInSemester(eq(10L), eq(SEMESTER_ID)))
                 .willReturn(List.of(notReady, noStudent, gradable));
         stubNoDeadline();
+        stubFinalReportSubmitted(2L, 5L);
         given(evaluationSheetRepository.findByThesisTopicIdInAndType(eq(List.of(1L, 2L, 5L)), eq(EvaluationType.ADVISOR)))
                 .willReturn(List.of());
         given(evaluationTemplateService.countCriteriaByTemplateIds(eq(Set.of(TEMPLATE_DB_ID))))
@@ -700,27 +719,20 @@ class SupervisorGradeServiceImplTest {
 
     // openSheet(UUID topicPublicId)
     @Test
-    @UnitTestCase(id = "UTC016", method = "openSheet", type = Type.NORMAL,
+    @UnitTestCase(id = "UTC016", method = "openSheet", type = Type.ABNORMAL,
             precondition = "Topic \"Hệ thống quản lý đồ án tốt nghiệp\" has main advisor Lê Trung Đức (GV001) and co-advisor Phạm Thị Hoa (GV002). " +
-                    "Phạm Thị Hoa is signed in and already has her own draft advisor sheet",
+                    "Phạm Thị Hoa is signed in",
             input = "topicPublicId = 01900000-0000-7000-8000-000000000101",
-            returns = "The co-advisor's own sheet is returned with evaluator GV002 Phạm Thị Hoa")
-    void UTC016_openSheet_coLecturer_returnOwnSheet() {
+            exception = "Bạn không có quyền truy cập (access denied)")
+    void UTC016_openSheet_coLecturer_throwForbidden() {
         loginAs(coTeacher);
         ThesisTopic t = topic(TOPIC_DB_ID, TOPIC_ID, student("2251061001", account(200L, "Nguyễn Văn", "An")),
                 teacher, coTeacher, ThesisStage.STAGE_4_REPORT_APPROVED, TopicStatus.IN_PROGRESS, semester);
-        EvaluationSheet coSheet = sheet(SHEET_DB_ID, t, coTeacher, EvaluationSheetStatus.DRAFT, null);
         given(thesisTopicService.getTopicByPublicId(eq(TOPIC_ID))).willReturn(Optional.of(t));
-        given(evaluationSheetRepository.findByThesisTopicIdAndTypeAndEvaluatorId(eq(TOPIC_DB_ID), eq(EvaluationType.ADVISOR), eq(11L)))
-                .willReturn(Optional.of(coSheet));
-        given(evaluationDetailRepository.findBySheetId(eq(SHEET_DB_ID))).willReturn(List.of());
-        stubCriteria();
-        stubNoDeadline();
 
-        EvaluationSheetResponse response = supervisorGradeService.openSheet(TOPIC_ID);
-
-        assertThat(response.getEvaluator().getTeacherCode()).isEqualTo("GV002");
-        assertThat(response.getEvaluator().getFullName()).isEqualTo("Phạm Thị Hoa");
+        assertAppException(() -> supervisorGradeService.openSheet(TOPIC_ID), ErrorCode.FORBIDDEN);
+        verifyNoInteractions(evaluationSheetCommandService);
+        verify(evaluationSheetRepository, never()).findByThesisTopicIdAndTypeAndEvaluatorId(any(), any(), any());
     }
 
     // openSheet(UUID topicPublicId)
@@ -758,7 +770,7 @@ class SupervisorGradeServiceImplTest {
     @Test
     @UnitTestCase(id = "UTC019", method = "openSheet", type = Type.ABNORMAL,
             precondition = "Lecturer Lê Trung Đức (GV001) advises topic \"Hệ thống quản lý đồ án tốt nghiệp\" at stage STAGE_3_OUTLINE_APPROVED " +
-                    "and has no advisor sheet yet",
+                    "whose student has not submitted the final report, and has no advisor sheet yet",
             input = "topicPublicId = 01900000-0000-7000-8000-000000000101",
             exception = "Đề tài chưa được duyệt báo cáo, đã bảo vệ xong hoặc không còn trong quá trình thực hiện, không thể chấm điểm")
     void UTC019_openSheet_noSheetTopicNotEligible_throwGradingTopicNotEligible() {
@@ -768,6 +780,7 @@ class SupervisorGradeServiceImplTest {
         given(thesisTopicService.getTopicByPublicId(eq(TOPIC_ID))).willReturn(Optional.of(t));
         given(evaluationSheetRepository.findByThesisTopicIdAndTypeAndEvaluatorId(eq(TOPIC_DB_ID), eq(EvaluationType.ADVISOR), eq(10L)))
                 .willReturn(Optional.empty());
+        stubFinalReportSubmitted();
 
         assertAppException(() -> supervisorGradeService.openSheet(TOPIC_ID), ErrorCode.GRADING_TOPIC_NOT_ELIGIBLE);
         verifyNoInteractions(evaluationSheetCommandService);
@@ -1173,7 +1186,7 @@ class SupervisorGradeServiceImplTest {
     @Test
     @UnitTestCase(id = "UTC038", method = "saveDraft", type = Type.ABNORMAL,
             precondition = "Lecturer Lê Trung Đức (GV001) owns a draft advisor sheet of topic \"Hệ thống quản lý đồ án tốt nghiệp\", " +
-                    "but the topic has moved back to stage STAGE_3_OUTLINE_APPROVED",
+                    "at stage STAGE_3_OUTLINE_APPROVED, but the student has no submitted final report",
             input = "sheetPublicId = 01900000-0000-7000-8000-000000000501\n" +
                     "request.generalComment = \"Sinh viên hoàn thành tốt đề tài\"\n" +
                     "request.details = [{criteriaId: \"Thái độ làm việc\", score: 8.0}]",
@@ -1185,6 +1198,7 @@ class SupervisorGradeServiceImplTest {
         EvaluationSheet s = sheet(SHEET_DB_ID, t, teacher, EvaluationSheetStatus.DRAFT, null);
         given(evaluationSheetRepository.findByPublicIdForUpdate(eq(SHEET_ID))).willReturn(Optional.of(s));
         given(thesisTopicService.getTopicByPublicId(eq(TOPIC_ID))).willReturn(Optional.of(t));
+        stubFinalReportSubmitted();
 
         assertAppException(() -> supervisorGradeService.saveDraft(SHEET_ID, request(COMMENT, score(C1_ID, "8.0"))),
                 ErrorCode.GRADING_TOPIC_NOT_ELIGIBLE);
@@ -1245,7 +1259,10 @@ class SupervisorGradeServiceImplTest {
         assertThat(response.getStatus()).isEqualTo(EvaluationSheetStatus.SUBMITTED);
         assertThat(response.getTotalScore()).isEqualByComparingTo("7.9");
         assertThat(response.getAdvisorScore()).isEqualByComparingTo("7.9");
+        assertThat(response.getPassScore()).isEqualByComparingTo("5.5");
         assertThat(response.getGradedCount()).isEqualTo(2);
+        assertThat(t.getStatus()).isEqualTo(TopicStatus.IN_PROGRESS);
+        verify(thesisTopicService, never()).save(any());
     }
 
     // submit(UUID sheetPublicId, EvaluationSheetRequest request)
@@ -1287,13 +1304,13 @@ class SupervisorGradeServiceImplTest {
     @Test
     @UnitTestCase(id = "UTC041", method = "submit", type = Type.NORMAL,
             precondition = "Topic \"Hệ thống quản lý đồ án tốt nghiệp\" has main advisor Lê Trung Đức (GV001) and co-advisor Phạm Thị Hoa (GV002). " +
-                    "Phạm Thị Hoa's sheet is still a draft. Lê Trung Đức submits his draft sheet. No council deadline",
+                    "An old draft sheet of Phạm Thị Hoa still exists. Lê Trung Đức submits his draft sheet. No council deadline",
             input = "sheetPublicId = 01900000-0000-7000-8000-000000000501\n" +
                     "request.generalComment = \"Sinh viên hoàn thành tốt đề tài\"\n" +
                     "request.details = [{criteriaId: \"Thái độ làm việc\", score: 8.5}, {criteriaId: \"Chất lượng báo cáo\", score: 7.0}]",
-            returns = "Lê Trung Đức's sheet is submitted with total score 7.9, but the topic's advisor score is set to empty (null) " +
-                    "because the co-advisor has not submitted yet")
-    void UTC041_submit_coLecturerNotSubmitted_advisorScoreNull() {
+            returns = "Lê Trung Đức's sheet is submitted with total score 7.9 and the topic's advisor score is 7.9: " +
+                    "only the main advisor's sheet counts, the co-advisor's sheet is ignored")
+    void UTC041_submit_coLecturerSheetIgnored_advisorScoreFromMainAdvisor() {
         loginAs(teacher);
         ThesisTopic t = topic(TOPIC_DB_ID, TOPIC_ID, student("2251061001", account(200L, "Nguyễn Văn", "An")),
                 teacher, coTeacher, ThesisStage.STAGE_4_REPORT_APPROVED, TopicStatus.IN_PROGRESS, semester);
@@ -1308,7 +1325,9 @@ class SupervisorGradeServiceImplTest {
 
         assertThat(s.getStatus()).isEqualTo(EvaluationSheetStatus.SUBMITTED);
         assertThat(s.getTotalScore()).isEqualByComparingTo("7.9");
-        verify(thesisScoreService).updateAdvisorScore(eq(t), isNull());
+        ArgumentCaptor<BigDecimal> advisorScore = ArgumentCaptor.forClass(BigDecimal.class);
+        verify(thesisScoreService).updateAdvisorScore(eq(t), advisorScore.capture());
+        assertThat(advisorScore.getValue()).isEqualByComparingTo("7.9");
     }
 
     // submit(UUID sheetPublicId, EvaluationSheetRequest request)
@@ -1488,5 +1507,125 @@ class SupervisorGradeServiceImplTest {
                         request(COMMENT, score(C1_ID, "8.5"), score(C2_ID, "7.0"))),
                 ErrorCode.GRADING_TOPIC_NOT_ELIGIBLE);
         verifyNoInteractions(evaluationTemplateService, thesisScoreService, eventPublisher, deadlineCheckService);
+    }
+
+    // ===== Nghiệp vụ mới: chấm sau khi nộp báo cáo final, nộp điểm < 5.5 thì đề tài bị loại =====
+
+    // openSheet(UUID topicPublicId)
+    @Test
+    @UnitTestCase(id = "UTC049", method = "openSheet", type = Type.NORMAL,
+            precondition = "Lecturer Lê Trung Đức (GV001) is the main advisor of topic \"Hệ thống quản lý đồ án tốt nghiệp\" at stage STAGE_3_OUTLINE_APPROVED. " +
+                    "The student has submitted the final report but it was sent back for changes (not approved yet). " +
+                    "No advisor sheet exists. No council deadline",
+            input = "topicPublicId = 01900000-0000-7000-8000-000000000101",
+            returns = "A new draft sheet is created and returned, editable: the advisor can grade right after the first final report submission")
+    void UTC049_openSheet_finalReportSubmittedNotApproved_createSheet() {
+        loginAs(teacher);
+        ThesisTopic t = topic(TOPIC_DB_ID, TOPIC_ID, student("2251061001", account(200L, "Nguyễn Văn", "An")),
+                teacher, null, ThesisStage.STAGE_3_OUTLINE_APPROVED, TopicStatus.IN_PROGRESS, semester);
+        EvaluationSheet created = sheet(SHEET_DB_ID, t, teacher, EvaluationSheetStatus.DRAFT, null);
+        given(thesisTopicService.getTopicByPublicId(eq(TOPIC_ID))).willReturn(Optional.of(t));
+        given(evaluationSheetRepository.findByThesisTopicIdAndTypeAndEvaluatorId(eq(TOPIC_DB_ID), eq(EvaluationType.ADVISOR), eq(10L)))
+                .willReturn(Optional.empty());
+        stubNoDeadline();
+        given(evaluationSheetCommandService.createSheet(eq(t), eq(teacher), eq(template), eq(EvaluationType.ADVISOR)))
+                .willReturn(SHEET_DB_ID);
+        given(evaluationSheetRepository.findByThesisTopicIdAndTypeAndEvaluatorIdForUpdate(eq(TOPIC_DB_ID), eq(EvaluationType.ADVISOR), eq(10L)))
+                .willReturn(Optional.of(created));
+        given(evaluationDetailRepository.findBySheetId(eq(SHEET_DB_ID))).willReturn(List.of());
+        stubCriteria();
+
+        EvaluationSheetResponse response = supervisorGradeService.openSheet(TOPIC_ID);
+
+        assertThat(response.getStatus()).isEqualTo(EvaluationSheetStatus.DRAFT);
+        assertThat(response.getCanEdit()).isTrue();
+        verify(evaluationSheetCommandService).createSheet(eq(t), eq(teacher), eq(template), eq(EvaluationType.ADVISOR));
+    }
+
+    // saveDraft(UUID sheetPublicId, EvaluationSheetRequest request)
+    @Test
+    @UnitTestCase(id = "UTC050", method = "saveDraft", type = Type.NORMAL,
+            precondition = "Lecturer Lê Trung Đức (GV001) owns a draft advisor sheet of eligible topic \"Hệ thống quản lý đồ án tốt nghiệp\" " +
+                    "with no scores yet. No council deadline",
+            input = "sheetPublicId = 01900000-0000-7000-8000-000000000501\n" +
+                    "request.generalComment = \"Sinh viên hoàn thành tốt đề tài\"\n" +
+                    "request.details = [{criteriaId: \"Thái độ làm việc\", score: 4.0}, {criteriaId: \"Chất lượng báo cáo\", score: 5.0}]",
+            returns = "The draft is saved with the low scores and stays a draft. The topic is NOT disqualified " +
+                    "(only submitting a score below 5.5 disqualifies the topic), so the advisor can still change the scores")
+    void UTC050_saveDraft_scoreBelowPass_topicNotDisqualified() {
+        loginAs(teacher);
+        ThesisTopic t = eligibleTopic();
+        EvaluationSheet s = sheet(SHEET_DB_ID, t, teacher, EvaluationSheetStatus.DRAFT, null);
+        given(evaluationSheetRepository.findByPublicIdForUpdate(eq(SHEET_ID))).willReturn(Optional.of(s));
+        given(thesisTopicService.getTopicByPublicId(eq(TOPIC_ID))).willReturn(Optional.of(t));
+        stubNoDeadline();
+        stubCriteria();
+        given(evaluationDetailRepository.findBySheetId(eq(SHEET_DB_ID))).willReturn(List.of());
+
+        supervisorGradeService.saveDraft(SHEET_ID, request(COMMENT, score(C1_ID, "4.0"), score(C2_ID, "5.0")));
+
+        assertThat(capturedSaveAll()).hasSize(2);
+        assertThat(s.getStatus()).isEqualTo(EvaluationSheetStatus.DRAFT);
+        assertThat(t.getStatus()).isEqualTo(TopicStatus.IN_PROGRESS);
+        verify(thesisTopicService, never()).save(any());
+        verifyNoInteractions(thesisScoreService);
+    }
+
+    // submit(UUID sheetPublicId, EvaluationSheetRequest request)
+    @Test
+    @UnitTestCase(id = "UTC051", method = "submit", type = Type.NORMAL,
+            precondition = "Lecturer Lê Trung Đức (GV001) is the only advisor of eligible topic \"Hệ thống quản lý đồ án tốt nghiệp\" " +
+                    "of student Nguyễn Văn An and owns a draft sheet without scores. No council deadline",
+            input = "sheetPublicId = 01900000-0000-7000-8000-000000000501\n" +
+                    "request.generalComment = \"Sinh viên hoàn thành tốt đề tài\"\n" +
+                    "request.details = [{criteriaId: \"Thái độ làm việc\", score: 5.0}, {criteriaId: \"Chất lượng báo cáo\", score: 5.5}]",
+            returns = "The sheet is submitted with total score 5.2 (below 5.5). The topic is disqualified with reason " +
+                    "\"Điểm hướng dẫn dưới 5.5, không đủ điều kiện tham gia phản biện\" and saved. The student is notified that " +
+                    "the project cannot go to the review stage")
+    void UTC051_submit_scoreBelowPass_disqualifyTopic() {
+        loginAs(teacher);
+        ThesisTopic t = eligibleTopic();
+        EvaluationSheet s = stubSubmittableSheet(t, EvaluationSheetStatus.DRAFT, null, List.of());
+        stubNoDeadline();
+        stubSaveAllReturnsInput();
+        given(evaluationSheetRepository.findByThesisTopicIdInAndType(eq(List.of(TOPIC_DB_ID)), eq(EvaluationType.ADVISOR)))
+                .willReturn(List.of(s));
+
+        supervisorGradeService.submit(SHEET_ID, request(COMMENT, score(C1_ID, "5.0"), score(C2_ID, "5.5")));
+
+        assertThat(s.getStatus()).isEqualTo(EvaluationSheetStatus.SUBMITTED);
+        assertThat(s.getTotalScore()).isEqualByComparingTo("5.2");
+        assertThat(t.getStatus()).isEqualTo(TopicStatus.DISQUALIFIED);
+        assertThat(t.getDisqualificationReason())
+                .isEqualTo("Điểm hướng dẫn dưới 5.5, không đủ điều kiện tham gia phản biện");
+        verify(thesisTopicService).save(eq(t));
+        verify(evaluationSheetCommandService).sendNotification(
+                eq("Giảng viên hướng dẫn đã chấm điểm hướng dẫn cho đồ án \"Hệ thống quản lý đồ án tốt nghiệp\" của bạn. " +
+                        "Điểm hướng dẫn chưa đạt 5.5 nên đồ án không đủ điều kiện tham gia phản biện."),
+                eq(t.getStudent().getAccount()));
+    }
+
+    // submit(UUID sheetPublicId, EvaluationSheetRequest request)
+    @Test
+    @UnitTestCase(id = "UTC052", method = "submit", type = Type.ABNORMAL,
+            precondition = "Lecturer Lê Trung Đức (GV001) submitted a score below 5.5 for topic \"Hệ thống quản lý đồ án tốt nghiệp\", " +
+                    "so the topic was disqualified. He tries to submit the sheet again with higher scores",
+            input = "sheetPublicId = 01900000-0000-7000-8000-000000000501\n" +
+                    "request.generalComment = \"Sinh viên hoàn thành tốt đề tài\"\n" +
+                    "request.details = [{criteriaId: \"Thái độ làm việc\", score: 8.5}, {criteriaId: \"Chất lượng báo cáo\", score: 7.0}]",
+            exception = "Đề tài chưa được duyệt báo cáo, đã bảo vệ xong hoặc không còn trong quá trình thực hiện, không thể chấm điểm")
+    void UTC052_submit_topicDisqualifiedByLowScore_throwGradingTopicNotEligible() {
+        loginAs(teacher);
+        ThesisTopic t = topic(TOPIC_DB_ID, TOPIC_ID, student("2251061001", account(200L, "Nguyễn Văn", "An")),
+                teacher, null, ThesisStage.STAGE_4_REPORT_APPROVED, TopicStatus.DISQUALIFIED, semester);
+        EvaluationSheet s = sheet(SHEET_DB_ID, t, teacher, EvaluationSheetStatus.SUBMITTED, "5.2");
+        given(evaluationSheetRepository.findByPublicIdForUpdate(eq(SHEET_ID))).willReturn(Optional.of(s));
+        given(thesisTopicService.getTopicByPublicId(eq(TOPIC_ID))).willReturn(Optional.of(t));
+
+        assertAppException(() -> supervisorGradeService.submit(SHEET_ID,
+                        request(COMMENT, score(C1_ID, "8.5"), score(C2_ID, "7.0"))),
+                ErrorCode.GRADING_TOPIC_NOT_ELIGIBLE);
+        assertThat(s.getTotalScore()).isEqualByComparingTo("5.2");
+        verifyNoInteractions(thesisScoreService, eventPublisher);
     }
 }

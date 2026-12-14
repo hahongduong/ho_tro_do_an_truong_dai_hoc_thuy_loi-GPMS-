@@ -1,0 +1,36 @@
+# Ứng dụng: BE + 2 FE của TLU GPMS. Cập nhật thường xuyên, chạy sau infra.
+# Cập nhật phiên bản: sửa tag bên dưới, rồi chạy trong deployment/services:
+#   docker compose pull
+#   docker compose up -d
+# Không container nào mở cổng ra Internet: mọi request đi qua Nginx proxy (deployment/proxy).
+services:
+  tlu-gpms-be:
+    image: letrungduc123/tlu-gpms-be:1.0.2
+    container_name: tlu-gpms-be      # proxy gọi BE bằng tên này: http://tlu-gpms-be:8080
+    restart: unless-stopped
+    env_file: .env                   # toàn bộ biến môi trường của application-prod.properties
+    environment:
+      - TZ=Asia/Ho_Chi_Minh          # giờ Việt Nam cho LocalDateTime.now() và @Scheduled (mặc định container là UTC)
+    ports:
+      # Chỉ mở trên 127.0.0.1 của VPS để tự kiểm tra bằng curl; Internet vào qua https://api.quanlydoan.tech
+      - "127.0.0.1:8080:8080"
+    networks:
+      - tlu-gpms-network
+
+  tlu-gpms-lecturer:
+    image: letrungduc123/tlu-gpms-lecturer:1.0.1
+    container_name: tlu-gpms-lecturer   # https://canbo.quanlydoan.tech
+    restart: unless-stopped
+    networks:
+      - tlu-gpms-network
+
+  tlu-gpms-student:
+    image: letrungduc123/tlu-gpms-student:1.0.1
+    container_name: tlu-gpms-student    # https://sinhvien.quanlydoan.tech
+    restart: unless-stopped
+    networks:
+      - tlu-gpms-network
+
+networks:
+  tlu-gpms-network:
+    external: true                   # dùng chung network với infra và proxy

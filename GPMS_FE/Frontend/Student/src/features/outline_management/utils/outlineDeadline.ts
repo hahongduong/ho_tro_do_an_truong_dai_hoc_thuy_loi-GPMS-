@@ -95,7 +95,9 @@ export function getOutlineDeadlineBoxDisplay(
       ? `${startText} – ${endText}`
       : endText
         ? `Đến ${endText}`
-        : 'Chưa thiết lập'
+        : startText
+          ? `Từ ${startText} (chưa có hạn cuối)`
+          : 'Chưa thiết lập'
 
   if (!overview || overview.deadlineStatus === 'NOT_CONFIGURED') {
     return {
@@ -275,6 +277,72 @@ export function getOutlineDeadlineDisplay(
   }
 }
 
+
+/** Trạng thái mốc mà khi nộp đề cương không chặn: chưa tới giờ bắt đầu / chưa thiết lập / để trống giờ bắt đầu. */
+const OUTLINE_SUBMIT_UNRESTRICTED_STATUSES = new Set(['NOT_STARTED', 'NOT_CONFIGURED', 'INACTIVE'])
+
+function isOutlineSubmitUnrestricted(overview?: OutlineDeadlineInput | null): boolean {
+  return !overview || OUTLINE_SUBMIT_UNRESTRICTED_STATUSES.has(overview.deadlineStatus ?? 'NOT_CONFIGURED')
+}
+
+function isPastEndDate(endDate?: string | null): boolean {
+  const parsedEnd = parseDate(endDate)
+  return parsedEnd != null && Date.now() > parsedEnd.getTime()
+}
+
+/**
+ * Hiển thị hạn nộp đề cương: không kiểm tra giờ bắt đầu, chỉ khóa khi đã quá giờ kết thúc (nếu có).
+ * Mốc chưa thiết lập / chưa đặt giờ kết thúc thì sinh viên vẫn nộp được.
+ */
+export function getOutlineSubmissionDeadlineDisplay(
+  overview?: OutlineDeadlineInput | null,
+  options?: OutlineDeadlineDisplayOptions,
+): OutlineDeadlineDisplay {
+  if (!isOutlineSubmitUnrestricted(overview)) {
+    return getOutlineDeadlineDisplay(overview, options)
+  }
+  const end = formatDate(overview?.deadlineEndDate, 'full')
+  if (isPastEndDate(overview?.deadlineEndDate)) {
+    return {
+      text: end ? `Đã hết hạn (${end})` : 'Đã hết hạn',
+      toneClassName: 'text-rose-700',
+      isOpenForStudent: false,
+      lockedReason: null,
+    }
+  }
+  return {
+    text: end ? `Đến ${end} (Đang mở)` : 'Đang mở (không giới hạn thời gian)',
+    toneClassName: 'text-amber-800',
+    isOpenForStudent: true,
+    lockedReason: null,
+  }
+}
+
+/** Ô hạn nộp đề cương theo cùng quy tắc: bỏ giờ bắt đầu, chỉ xét giờ kết thúc nếu có. */
+export function getOutlineSubmissionDeadlineBoxDisplay(
+  overview?: OutlineDeadlineInput | null,
+): OutlineDeadlineBoxDisplay {
+  if (!isOutlineSubmitUnrestricted(overview)) {
+    return getOutlineDeadlineBoxDisplay(overview)
+  }
+  const endText = formatDate(overview?.deadlineEndDate, 'full')
+  const rangeText = endText ? `Đến ${endText}` : 'Không giới hạn thời gian'
+  const parsedEnd = parseDate(overview?.deadlineEndDate)
+  if (!parsedEnd) {
+    return { rangeText, countdownLabel: 'Đang mở', badgeClassName: 'bg-blue-50 text-[#1565C0]' }
+  }
+  const now = Date.now()
+  if (now > parsedEnd.getTime()) {
+    return { rangeText, countdownLabel: 'Đã hết hạn', badgeClassName: 'bg-rose-50 text-rose-700' }
+  }
+  const diffMinutes = Math.floor((parsedEnd.getTime() - now) / (1000 * 60))
+  return {
+    rangeText,
+    countdownLabel: `Còn ${formatDurationByHoursMinutes(diffMinutes)}`,
+    badgeClassName: 'bg-blue-50 text-[#1565C0]',
+  }
+}
+
 const OUTLINE_STAGE_ORDER: Record<string, number> = {
   STAGE_1_REGISTERING_ADVISOR: 0,
   STAGE_1_ADVISOR_ASSIGNED: 1,
@@ -291,7 +359,7 @@ const OUTLINE_STAGE_ORDER: Record<string, number> = {
 export function getOutlineSubmitState(
   outline?: ThesisOutlineResponse | null,
 ): OutlineSubmitState {
-  const deadlineDisplay = getOutlineDeadlineDisplay(outline, {
+  const deadlineDisplay = getOutlineSubmissionDeadlineDisplay(outline, {
     fallbackName: 'Thời hạn nộp đề cương',
   })
 

@@ -30,6 +30,7 @@ import {
   buildOutlineDocxFile,
   downloadOutlineDocx,
 } from '../utils/docxBuilder'
+import { ConfirmDialog } from '@/shared/components/ui'
 import { OutlinePaperPreview } from './OutlinePaperPreview'
 
 interface OnlineOutlineEditorModalProps {
@@ -73,6 +74,7 @@ export const OnlineOutlineEditorModal: React.FC<OnlineOutlineEditorModalProps> =
   )
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [footerMsg, setFooterMsg] = useState<string>('')
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
 
   const [prevOpen, setPrevOpen] = useState<boolean>(open)
   if (prevOpen !== open) {
@@ -146,16 +148,18 @@ export const OnlineOutlineEditorModal: React.FC<OnlineOutlineEditorModalProps> =
     })
   }
 
-  const handleReset = () => {
-    if (window.confirm('Xóa toàn bộ nội dung đã nhập và bản nháp đã lưu?')) {
-      setData(withPlanRows(createEmptyOutlineEditorData(defaultTopicVi, studentMeta)))
-      setErrors({})
-      setFooterMsg('')
-      try {
-        localStorage.removeItem(OUTLINE_DRAFT_STORAGE_KEY)
-      } catch {
-        // ignore
-      }
+  // Bấm "Làm lại" chỉ mở popup xác nhận; xóa thật khi bấm xác nhận trong popup
+  const handleReset = () => setResetConfirmOpen(true)
+
+  const confirmReset = () => {
+    setResetConfirmOpen(false)
+    setData(withPlanRows(createEmptyOutlineEditorData(defaultTopicVi, studentMeta)))
+    setErrors({})
+    setFooterMsg('')
+    try {
+      localStorage.removeItem(OUTLINE_DRAFT_STORAGE_KEY)
+    } catch {
+      // ignore
     }
   }
 
@@ -512,6 +516,15 @@ export const OnlineOutlineEditorModal: React.FC<OnlineOutlineEditorModalProps> =
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={resetConfirmOpen}
+        title="Làm lại đề cương"
+        description="Xóa toàn bộ nội dung đã nhập và bản nháp đã lưu?"
+        confirmLabel="Xóa nội dung"
+        onConfirm={confirmReset}
+        onCancel={() => setResetConfirmOpen(false)}
+      />
     </div>
   )
 }

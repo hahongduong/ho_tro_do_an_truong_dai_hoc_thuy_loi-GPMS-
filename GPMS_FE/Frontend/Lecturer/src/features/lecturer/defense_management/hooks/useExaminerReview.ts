@@ -9,7 +9,7 @@ import { examinerReviewService } from '../services/examinerReview.service'
 import type {
   AssignExaminersRequest,
   ExaminerEvaluationRequest,
-  ScheduleExaminerReviewRequest,
+  ScheduleExaminerReviewBatchRequest,
 } from '../types'
 
 export const examinerReviewKeys = {
@@ -22,15 +22,19 @@ export const examinerReviewKeys = {
   myAssignments: (semesterId?: string) =>
     [...examinerReviewKeys.all, 'assignments', semesterId ?? 'all'] as const,
   allAssignments: () => [...examinerReviewKeys.all, 'assignments'] as const,
+  councilAssignments: (councilPublicId: string) =>
+    [...examinerReviewKeys.allAssignments(), 'council', councilPublicId] as const,
   evaluation: (id: string) =>
     [...examinerReviewKeys.all, 'evaluation', id] as const,
 }
 
 // 1. Hook danh sách Hội đồng tôi tham gia
-export function useMyCouncils(semesterId?: string) {
+// enabled = false khi đang chờ xác định học kỳ (tránh tải danh sách của mọi học kỳ)
+export function useMyCouncils(semesterId?: string, enabled = true) {
   return useQuery({
     queryKey: examinerReviewKeys.myCouncils(semesterId),
     queryFn: () => examinerReviewService.getMyCouncils(semesterId),
+    enabled,
   })
 }
 
@@ -73,35 +77,33 @@ export function useAssignExaminers(councilPublicId: string) {
 }
 
 // 4. Hook danh sách sinh viên tôi được phân công phản biện
-export function useMyExaminerAssignments(semesterId?: string) {
+export function useMyExaminerAssignments(semesterId?: string, enabled = true) {
   return useQuery({
     queryKey: examinerReviewKeys.myAssignments(semesterId),
     queryFn: () => examinerReviewService.getMyAssignments(semesterId),
+    enabled,
   })
 }
 
-// 5. Hook tạo / cập nhật lịch phản biện
-export function useScheduleExaminerReview() {
+// Suất phản biện của mình trong 1 Hội đồng
+export function useMyCouncilExaminerAssignments(councilPublicId: string) {
+  return useQuery({
+    queryKey: examinerReviewKeys.councilAssignments(councilPublicId),
+    queryFn: () => examinerReviewService.getMyCouncilAssignments(councilPublicId),
+  })
+}
+
+// Hook xếp 1 lịch phản biện chung cho nhiều sinh viên trong Hội đồng
+export function useScheduleExaminerReviewBatch(councilPublicId: string) {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: ({
-      examinerAssignmentPublicId,
-      data,
-    }: {
-      examinerAssignmentPublicId: string
-      data: ScheduleExaminerReviewRequest
-    }) =>
-      examinerReviewService.scheduleReview(examinerAssignmentPublicId, data),
-    onSuccess: (_, variables) => {
-      toast.success('Đã cập nhật lịch phản biện')
+    mutationFn: (data: ScheduleExaminerReviewBatchRequest) =>
+      examinerReviewService.scheduleReviewBatch(councilPublicId, data),
+    onSuccess: (message) => {
+      toast.success(message ?? 'Đã xếp lịch phản biện chung')
       void queryClient.invalidateQueries({
         queryKey: examinerReviewKeys.allAssignments(),
-      })
-      void queryClient.invalidateQueries({
-        queryKey: examinerReviewKeys.evaluation(
-          variables.examinerAssignmentPublicId,
-        ),
       })
       void queryClient.invalidateQueries({
         queryKey: examinerReviewKeys.allBoards(),
@@ -136,28 +138,6 @@ export function useSaveExaminerEvaluation(assignmentId: string) {
           ? 'Đã nộp phiếu phản biện'
           : 'Đã lưu nháp phiếu phản biện',
       )
-      void queryClient.invalidateQueries({
-        queryKey: examinerReviewKeys.allAssignments(),
-      })
-      void queryClient.invalidateQueries({
-        queryKey: examinerReviewKeys.evaluation(assignmentId),
-      })
-      void queryClient.invalidateQueries({
-        queryKey: examinerReviewKeys.allBoards(),
-      })
-    },
-  })
-}
-
-// 8. Hook cập nhật quyết định riêng (APPROVED / REJECTED)
-export function useUpdateExaminerDecision(assignmentId: string) {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: (decision: 'APPROVED' | 'REJECTED') =>
-      examinerReviewService.updateDecision(assignmentId, decision),
-    onSuccess: () => {
-      toast.success('Đã cập nhật quyết định')
       void queryClient.invalidateQueries({
         queryKey: examinerReviewKeys.allAssignments(),
       })

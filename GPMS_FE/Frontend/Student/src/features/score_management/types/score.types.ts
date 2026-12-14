@@ -4,11 +4,14 @@ export interface StudentScoreResponse {
   semesterName: string
   topicPublicId: string
   topicName: string | null
+  topicStatus?: string | null // DISQUALIFIED = Không đạt (bị đình chỉ)
+  disqualificationReason?: string | null
   advisorScore: number | null // null = GVHD chưa nộp phiếu
   examinerScore: number | null // trung bình 2 phiếu phản biện; null = chưa đủ phiếu
   examinerPassed: boolean | null // null khi chưa có điểm PB
   councilScore: number | null // trung bình 5 phiếu hội đồng; null = chưa đủ phiếu
   finalScore: number | null // Điểm tổng kết theo QĐ1305, BE tính sẵn, FE không tính lại
+  defenseResult?: 'PASSED' | 'FAILED' | null // Kết quả bảo vệ do BE xét; null = chưa Hoàn tất bảo vệ
 }
 
 // Một dòng của bảng điểm (dùng cho UI)

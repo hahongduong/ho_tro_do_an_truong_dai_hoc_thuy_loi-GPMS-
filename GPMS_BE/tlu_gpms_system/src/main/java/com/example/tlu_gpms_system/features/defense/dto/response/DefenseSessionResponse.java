@@ -4,6 +4,7 @@ import lombok.*;
 import lombok.experimental.FieldDefaults;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.UUID;
 
@@ -25,4 +26,6 @@ public class DefenseSessionResponse {
     LocalTime endTime;
     // Số sinh viên đang xếp trong ca
     int studentCount;
+    // Thời điểm Chủ tịch / Thư ký chốt ca, null = chưa chốt
+    LocalDateTime finalizedAt;
 }

@@ -1,6 +1,11 @@
 import { apiClient, API_ENDPOINTS } from '@/shared/api'
 import type { ApiResponse } from '@/shared/types'
-import { formatDate, parseDate, saveBlob } from '@/shared/utils'
+import {
+  formatDate,
+  formatStudentDocumentDisplayName,
+  parseDate,
+  saveBlob,
+} from '@/shared/utils'
 import type {
   GuidingDeadlineStatus,
   GuidingEvaluationCounts,
@@ -104,7 +109,7 @@ export function mapFinalReportToGuidingItem(
     coLecturerName: dto.coLecturerName,
     finalReportFile: dto.finalReportFile,
     finalReportFileName: dto.finalReportFile
-      ? extractProgressFileName(dto.finalReportFile, 'Báo cáo Final')
+      ? formatStudentDocumentDisplayName(dto.studentName, 'report')
       : '',
     finalReportStatus: dto.status,
     finalReportStatusDescription: dto.statusDescription,
@@ -115,7 +120,7 @@ export function mapFinalReportToGuidingItem(
     reviewedAt: dto.reviewedAt,
     progressReport: dto.progressReport,
     fileName: progressFileUrl
-      ? extractProgressFileName(progressFileUrl, 'Phiếu theo dõi tiến độ')
+      ? formatStudentDocumentDisplayName(dto.studentName, 'tracking')
       : '',
     progressFileUrl,
     submittedAt: dto.progressReport?.submittedAt ?? null,
@@ -137,8 +142,8 @@ export function canLecturerSubmitProgressReport(item: {
   currentStage: string
   deadlineStatus: GuidingDeadlineStatus | null | undefined
 }): boolean {
-  const isDeadlineOpenForSupervisor =
-    item.deadlineStatus === 'OPEN' || item.deadlineStatus === 'EXTENDED'
+  // Nộp phiếu theo dõi không kiểm tra giờ bắt đầu: mốc chưa mở / chưa thiết lập vẫn cho nộp, chỉ chặn khi đã đóng
+  const isDeadlineOpenForSupervisor = item.deadlineStatus !== 'CLOSED'
 
   return (
     item.canSubmitProgressReport === true &&
@@ -166,16 +171,6 @@ export function getProgressUploadBlockedReason(item: {
   if (item.deadlineStatus === 'CLOSED') {
     return 'Đã hết hạn nộp phiếu theo dõi'
   }
-  if (item.deadlineStatus === 'NOT_STARTED') {
-    return 'Chưa tới thời gian mở'
-  }
-  if (
-    !item.deadlineStatus ||
-    item.deadlineStatus === 'NOT_CONFIGURED' ||
-    item.deadlineStatus === 'INACTIVE'
-  ) {
-    return 'Chưa cấu hình thời hạn'
-  }
   return null
 }
 
@@ -185,22 +180,25 @@ export function formatProgressDeadlineForSupervisor(
   formatDateTime: (iso: string) => string = (iso) => formatDate(iso, 'full'),
   deadlineStartDate?: string | null,
 ): ProgressDeadlineDisplayInfo {
+  // Nộp phiếu theo dõi không kiểm tra giờ bắt đầu; mốc chưa thiết lập / để trống giờ thì không giới hạn
   if (
     !deadlineStatus ||
     deadlineStatus === 'NOT_CONFIGURED' ||
     deadlineStatus === 'INACTIVE' ||
-    !deadlineEndDate
+    (!deadlineEndDate && !deadlineStartDate)
   ) {
-    return {
-      text: 'Chưa có',
-      badgeText: null,
-      canSubmitWindow: false,
-      isExpired: false,
-      isUnconfigured: true,
+    if (deadlineStatus !== 'CLOSED') {
+      return {
+        text: deadlineEndDate ? formatDateTime(deadlineEndDate) : 'Không giới hạn thời gian',
+        badgeText: 'Đang mở',
+        canSubmitWindow: true,
+        isExpired: false,
+        isUnconfigured: !deadlineEndDate && !deadlineStartDate,
+      }
     }
   }
 
-  const formattedEndDate = formatDateTime(deadlineEndDate)
+  const formattedEndDate = deadlineEndDate ? formatDateTime(deadlineEndDate) : 'Chưa có hạn cuối'
 
   if (deadlineStatus === 'CLOSED') {
     return {
@@ -208,17 +206,6 @@ export function formatProgressDeadlineForSupervisor(
       badgeText: 'Đã hết hạn',
       canSubmitWindow: false,
       isExpired: true,
-      isUnconfigured: false,
-    }
-  }
-
-  if (deadlineStatus === 'NOT_STARTED') {
-    const formattedStart = deadlineStartDate ? formatDateTime(deadlineStartDate) : ''
-    return {
-      text: formattedStart ? `${formattedStart} – ${formattedEndDate}` : formattedEndDate,
-      badgeText: 'Chưa mở',
-      canSubmitWindow: false,
-      isExpired: false,
       isUnconfigured: false,
     }
   }
@@ -235,15 +222,16 @@ export function formatProgressDeadlineForSupervisor(
 function mapRawMilestoneStatus(milestone: RawDeadlineMilestone): GuidingDeadlineStatus {
   if (milestone.active === false) return 'INACTIVE'
   const rawStatus = milestone.status
-  if (!milestone.endDate) return 'NOT_CONFIGURED'
+  if (!milestone.startDate && !milestone.endDate) return 'NOT_CONFIGURED'
   if (rawStatus === 'COMPLETED') return 'CLOSED'
-  if (rawStatus === 'NOT_STARTED') return 'NOT_STARTED'
 
   const now = Date.now()
   const start = parseDate(milestone.startDate)
   const end = parseDate(milestone.endDate)
-  if (start && now < start.getTime()) return 'NOT_STARTED'
+  // Đã quá giờ kết thúc (nếu có) thì đóng, kể cả khi trạng thái lưu vẫn là chưa bắt đầu
   if (end && now > end.getTime()) return 'CLOSED'
+  if (rawStatus === 'NOT_STARTED') return 'NOT_STARTED'
+  if (start && now < start.getTime()) return 'NOT_STARTED'
   if (rawStatus === 'EXTENDED') return 'EXTENDED'
   if (rawStatus === 'IN_PROGRESS') return 'OPEN'
   return 'NOT_CONFIGURED'
@@ -251,16 +239,18 @@ function mapRawMilestoneStatus(milestone: RawDeadlineMilestone): GuidingDeadline
 
 export async function downloadProgressFile(
   fileUrl: string,
-  fallbackFilename: string,
+  filename?: string,
 ): Promise<void> {
   if (!isSafeProgressFileUrl(fileUrl)) return
+  const resolvedFilename =
+    filename?.trim() || extractProgressFileName(fileUrl, 'Phieu_theo_doi')
   try {
     const res = await fetch(fileUrl)
     if (!res.ok) throw new Error('Download failed')
     const blob = await res.blob()
     saveBlob({
       blob,
-      filename: extractProgressFileName(fileUrl, fallbackFilename),
+      filename: resolvedFilename,
     })
   } catch {
     window.open(fileUrl, '_blank', 'noopener,noreferrer')

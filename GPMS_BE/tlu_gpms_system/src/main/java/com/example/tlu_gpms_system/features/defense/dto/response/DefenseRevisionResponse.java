@@ -23,6 +23,7 @@ public class DefenseRevisionResponse {
     UUID revisionPublicId;
     UUID defenseAssignmentPublicId;
     String councilCode;
+    String councilName;
     String studentCode;
     String studentName;
     String topicName;

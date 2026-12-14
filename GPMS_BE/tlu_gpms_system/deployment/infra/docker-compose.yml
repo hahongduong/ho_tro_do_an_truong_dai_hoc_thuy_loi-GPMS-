@@ -1,0 +1,21 @@
+# Hạ tầng: MySQL cho TLU GPMS. Ít thay đổi, chạy trước services.
+# Chạy trên VPS, trong thư mục deployment/infra:  docker compose up -d
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: mysql            # BE gọi MySQL bằng tên này: jdbc:mysql://mysql:3306/...
+    restart: unless-stopped
+    env_file: .env                   # MYSQL_ROOT_PASSWORD, MYSQL_DATABASE
+    environment:
+      - TZ=Asia/Ho_Chi_Minh          # giờ Việt Nam cho NOW()/CURRENT_TIMESTAMP, khớp với BE
+    volumes:
+      - ./mysql:/var/lib/mysql       # dữ liệu nằm ở deployment/infra/mysql trên VPS
+    ports:
+      # Chỉ mở trên 127.0.0.1 của VPS: Workbench vào được qua SSH, Internet không vào được
+      - "127.0.0.1:3306:3306"
+    networks:
+      - tlu-gpms-network
+
+networks:
+  tlu-gpms-network:
+    external: true                   # tạo một lần: docker network create tlu-gpms-network

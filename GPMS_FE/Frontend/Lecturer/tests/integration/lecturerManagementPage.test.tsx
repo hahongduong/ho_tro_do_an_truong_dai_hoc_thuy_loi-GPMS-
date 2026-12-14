@@ -18,6 +18,15 @@ const SEMESTER = {
   endDate: '15-01-2027',
 }
 
+const SEMESTER_2 = {
+  publicId: 'sem-2',
+  name: 'Học kỳ 2 năm học 2026-2027',
+  academicYear: '2026-2027',
+  term: 'Học kỳ 2',
+  startDate: '01-02-2027',
+  endDate: '15-06-2027',
+}
+
 // 20 giáo viên: GV 1–17 chưa phân công, GV 18–20 đã phân công. Trang 15 dòng → 2 trang (phân trang ở FE)
 const rows: TeacherListItem[] = Array.from({ length: 20 }, (_, i) => {
   const assigned = i >= 17
@@ -46,7 +55,7 @@ function renderPage(managedMajor: (typeof MAJORS)[number] | null = null) {
   vi.spyOn(teacherService, 'getManagedMajor').mockResolvedValue(managedMajor)
   vi.spyOn(studentService, 'getMajors').mockResolvedValue(MAJORS)
   vi.spyOn(studentService, 'getCurrentSemester').mockResolvedValue(SEMESTER)
-  vi.spyOn(studentService, 'getSemesters').mockResolvedValue([SEMESTER])
+  vi.spyOn(studentService, 'getSemesters').mockResolvedValue([SEMESTER, SEMESTER_2])
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -118,13 +127,16 @@ describe('LecturerManagementPage — bộ lọc, phân trang, phân công GVHD',
     expect(screen.queryByText('Giáo viên 1')).not.toBeInTheDocument()
   })
 
-  it('chọn Tất cả học kỳ → không gửi semesterId', async () => {
+  it('không hiển thị "Tất cả năm học / Tất cả học kỳ" và đổi học kỳ → gửi đúng semesterId mới', async () => {
     const u = userEvent.setup()
     const { lastParams } = renderPage()
     await screen.findByText('Giáo viên 1')
 
-    await u.selectOptions(screen.getByLabelText('Chọn học kỳ'), 'all')
-    await waitFor(() => expect(lastParams()?.semesterId).toBeUndefined())
+    expect(screen.queryByRole('option', { name: 'Tất cả năm học' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Tất cả học kỳ' })).not.toBeInTheDocument()
+
+    await u.selectOptions(screen.getByLabelText('Chọn học kỳ'), 'sem-2')
+    await waitFor(() => expect(lastParams()?.semesterId).toBe('sem-2'))
   })
 
   it('ô tìm kiếm: chờ ngừng gõ mới gọi API, bỏ khoảng trắng hai đầu', async () => {
@@ -153,6 +165,34 @@ describe('LecturerManagementPage — bộ lọc, phân trang, phân công GVHD',
 
     expect(assignButton).toBeEnabled()
     expect(assignButton).toHaveTextContent('Phân công làm GVHD (1)')
+  })
+
+  it('nút "Export File (.xlsx)" gửi đúng bộ lọc đang chọn', async () => {
+    const u = userEvent.setup()
+    const exportSpy = vi.spyOn(teacherService, 'exportTeachers').mockResolvedValue({
+      blob: new Blob(['x']),
+      filename: 'danh_sach_giang_vien.xlsx',
+    })
+    // jsdom không có URL.createObjectURL (saveBlob dùng để tải file)
+    URL.createObjectURL = vi.fn(() => 'blob:x')
+    URL.revokeObjectURL = vi.fn()
+    const { lastParams } = renderPage()
+    await screen.findByText('Giáo viên 1')
+
+    await u.selectOptions(screen.getByLabelText('Lọc theo đơn vị công tác'), 'Ngoài trường')
+    await u.selectOptions(screen.getByLabelText('Lọc theo trạng thái phân công'), 'Chưa phân công')
+    await waitFor(() =>
+      expect(lastParams()).toEqual(expect.objectContaining({ unitType: 'EXTERNAL', isAssigned: false })),
+    )
+
+    await u.click(screen.getByRole('button', { name: /Export File/i }))
+
+    await waitFor(() =>
+      expect(exportSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ semesterId: 'sem-curr', unitType: 'EXTERNAL', isAssigned: false }),
+        expect.anything(),
+      ),
+    )
   })
 
   it('"Xóa lọc" xóa bộ lọc', async () => {

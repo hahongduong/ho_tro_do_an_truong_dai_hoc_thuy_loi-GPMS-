@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, FileDown, FileSpreadsheet, Info, Lock, Send } from 'lucide-react'
 import {
   Button,
@@ -11,6 +11,7 @@ import {
 } from '@/shared/components/ui'
 import { isApiError } from '@/shared/types'
 import { cn } from '@/shared/utils/cn'
+import { RubricScoreTable } from '@/features/lecturer/defense_management'
 import { useAdvisorGradeSheet, useSaveAdvisorGradeDraft, useSubmitAdvisorGradeSheet } from '../hooks/useAdvisorGrade'
 import type { AdvisorGradeSheet, AdvisorGradeTopic } from '../types/advisorGrade.types'
 import {
@@ -23,6 +24,7 @@ import {
   getSubmitBlockers,
   isAdvisorGradeAlreadySubmittedError,
   isAdvisorGradeLockingError,
+  isBelowAdvisorPassScore,
   parseScoreInput,
   toAdvisorGradeSheetBody,
   type AdvisorGradeScores,
@@ -85,10 +87,21 @@ function AdvisorGradingDialogBody({ topic, onClose }: AdvisorGradingDialogProps 
   }
 
   const groups = useMemo(() => sheet?.groups ?? [], [sheet])
+  const rubricGroups = useMemo(
+    () =>
+      groups.map((g) => ({
+        id: g.publicId,
+        name: g.name,
+        criteria: g.criteria.map((c) => ({ id: c.publicId, name: c.name, weight: c.weight })),
+      })),
+    [groups],
+  )
 
-  const { scores, invalidIds } = useMemo(() => {
+  const { scores, invalidIds, invalidMessages } = useMemo(() => {
     const result: AdvisorGradeScores = {}
     const invalid = new Set<string>()
+    // Câu lỗi riêng của từng ô (vd "Điểm không được nhập chữ cái")
+    const messages: Record<string, string> = {}
     for (const group of groups) {
       for (const criteria of group.criteria) {
         const parsed = parseScoreInput(inputs[criteria.publicId])
@@ -96,10 +109,11 @@ function AdvisorGradingDialogBody({ topic, onClose }: AdvisorGradingDialogProps 
         else {
           result[criteria.publicId] = null
           invalid.add(criteria.publicId)
+          messages[criteria.publicId] = parsed.error
         }
       }
     }
-    return { scores: result, invalidIds: invalid }
+    return { scores: result, invalidIds: invalid, invalidMessages: messages }
   }, [groups, inputs])
 
   const preview = useMemo(() => computeAdvisorGradePreview(groups, scores), [groups, scores])
@@ -107,6 +121,19 @@ function AdvisorGradingDialogBody({ topic, onClose }: AdvisorGradingDialogProps 
   const missingIds = useMemo(() => new Set(blockers.missingCriteriaIds), [blockers])
 
   const canEdit = sheet?.canEdit === true
+  // Lỗi từng ô điểm: sai định dạng, hoặc bấm Nộp khi còn ô trống
+  const scoreErrors = useMemo(() => {
+    const result: Record<string, string> = {}
+    invalidIds.forEach((id) => {
+      result[id] = invalidMessages[id] ?? SCORE_INPUT_ERROR
+    })
+    if (submitAttempted) {
+      missingIds.forEach((id) => {
+        if (!result[id]) result[id] = 'Chưa nhập điểm'
+      })
+    }
+    return result
+  }, [invalidIds, invalidMessages, missingIds, submitAttempted])
   const isBusy = saveDraft.isPending || submitSheet.isPending
 
   // ---- Xử lý ----
@@ -147,7 +174,7 @@ function AdvisorGradingDialogBody({ topic, onClose }: AdvisorGradingDialogProps 
     saveDraft.mutate(buildVariables(sheet), {
       onSuccess: () => {
         setDirty(false)
-        setNotice({ tone: 'success', text: 'Đã lưu nháp phiếu chấm.' })
+        // Không hiện thêm thông báo trong popup: hook đã hiện toast "Đã lưu nháp phiếu chấm"
       },
       onError: handleMutationError,
     })
@@ -162,19 +189,12 @@ function AdvisorGradingDialogBody({ topic, onClose }: AdvisorGradingDialogProps 
 
   function handleConfirmSubmit() {
     if (!sheet) return
-    const isResubmit = sheet.status === 'SUBMITTED'
     submitSheet.mutate(buildVariables(sheet), {
-      onSuccess: (submitted) => {
+      onSuccess: () => {
         setDirty(false)
         setSubmitAttempted(false)
         setConfirmSubmit(false)
-        const lockAt = getSheetLockAt(submitted.deadline)
-        const editableUntil =
-          submitted.canEdit && lockAt ? ` Bạn vẫn sửa được đến ${formatAdvisorGradeDateTime(lockAt)}.` : ''
-        setNotice({
-          tone: 'success',
-          text: `${isResubmit ? 'Đã cập nhật điểm hướng dẫn.' : 'Đã nộp phiếu chấm.'}${editableUntil}`,
-        })
+        // Không hiện thêm thông báo trong popup: hook đã hiện toast "Đã nộp phiếu chấm" / "Đã cập nhật điểm hướng dẫn"
       },
       onError: (error) => {
         setConfirmSubmit(false)
@@ -196,6 +216,14 @@ function AdvisorGradingDialogBody({ topic, onClose }: AdvisorGradingDialogProps 
   // Phiếu đã nộp và chưa sửa gì → điểm chính thức BE trả; đang sửa để nộp lại → điểm tạm tính
   const showOfficialScore = isSubmitted && !dirty
   const headerScore = showOfficialScore ? sheet?.advisorScore ?? null : preview.advisorScore
+  // Đang chấm, đã nhập đủ tiêu chí mà điểm dưới ngưỡng đạt → cảnh báo SV sẽ trượt, không được phản biện
+  const passScore = sheet?.passScore
+  const belowPassScore =
+    canEdit &&
+    preview.totalCriteria > 0 &&
+    preview.gradedCount === preview.totalCriteria &&
+    isBelowAdvisorPassScore(preview.advisorScore, passScore)
+  const belowPassMessage = `Điểm hướng dẫn dưới ${passScore ?? 5.5}: khi nộp, sinh viên sẽ bị trượt đồ án, không được tham gia phản biện và bạn không thể sửa lại điểm.`
   const studentName = sheet?.student?.fullName ?? topic.studentName
   const studentCode = sheet?.student?.studentCode ?? topic.studentCode
 
@@ -276,93 +304,25 @@ function AdvisorGradingDialogBody({ topic, onClose }: AdvisorGradingDialogProps 
                 </div>
               )}
 
-              <table className="w-full border-collapse text-left text-[13px]">
-                <thead>
-                  <tr className="h-9 select-none border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    <th className="w-14 px-3 py-2 text-center">STT</th>
-                    <th className="px-4 py-2">Tiêu chí chấm điểm</th>
-                    <th className="w-24 px-4 py-2 text-center">Trọng số</th>
-                    <th className="w-44 px-4 py-2 text-center">Điểm (thang 10)</th>
-                    <th className="w-24 px-4 py-2 text-center">Quy đổi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100/80">
-                  {groups.map((group, groupIndex) => (
-                    <Fragment key={group.publicId}>
-                      <tr className="font-bold text-slate-800">
-                        <td className="px-3 py-2.5 text-center">{groupIndex + 1}</td>
-                        <td className="px-4 py-2.5">{group.name}</td>
-                        <td className="px-4 py-2.5 text-center">
-                          <span className="inline-flex items-center rounded bg-blue-50 px-2 py-0.5 text-[11.5px] font-bold text-blue-700">
-                            {group.weight}%
-                          </span>
-                        </td>
-                        <td className="px-4 py-2.5 text-center font-bold text-slate-300">—</td>
-                        <td className="px-4 py-2.5 text-center text-[13.5px] font-bold text-blue-700">
-                          {(preview.groupTotals[group.publicId] ?? 0).toFixed(2)}
-                        </td>
-                      </tr>
-                      {group.criteria.map((criteria, criteriaIndex) => {
-                        const value = inputs[criteria.publicId] ?? ''
-                        const invalid = invalidIds.has(criteria.publicId)
-                        const missing = submitAttempted && missingIds.has(criteria.publicId) && !invalid
-                        const score = scores[criteria.publicId]
-                        return (
-                          <tr key={criteria.publicId} className="align-top">
-                            <td className="px-3 py-2 text-center text-[12.5px] text-slate-400">
-                              {groupIndex + 1}.{criteriaIndex + 1}
-                            </td>
-                            <td className="px-4 py-2 text-slate-700">{criteria.name}</td>
-                            <td className="px-4 py-2 text-center text-[12.5px] font-medium text-slate-600">
-                              {criteria.weight}%
-                            </td>
-                            <td className="px-4 py-2 text-center">
-                              <div className="inline-flex items-center justify-center gap-1.5">
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  value={value}
-                                  disabled={!canEdit || isBusy}
-                                  aria-label={`Điểm ${criteria.name}`}
-                                  aria-invalid={invalid || missing}
-                                  placeholder="—"
-                                  onChange={(e) => handleScoreChange(criteria.publicId, e.target.value)}
-                                  className={cn(
-                                    'h-8 w-16 rounded-lg border border-slate-200 bg-white text-center text-[13px] font-bold text-slate-800 shadow-2xs outline-none transition focus:border-blue-600 focus:ring-1 focus:ring-blue-100 disabled:bg-slate-50 disabled:text-slate-600',
-                                    (invalid || missing) && 'border-[#DC2626] focus:border-[#DC2626] focus:ring-red-100',
-                                  )}
-                                />
-                                <span className="text-[12px] font-medium text-slate-400">/10</span>
-                              </div>
-                              {invalid && (
-                                <p className="mt-1 text-[11px] font-semibold leading-snug text-[#DC2626]">
-                                  {SCORE_INPUT_ERROR}
-                                </p>
-                              )}
-                              {missing && (
-                                <p className="mt-1 text-[11px] font-semibold text-[#DC2626]">Chưa nhập điểm</p>
-                              )}
-                            </td>
-                            <td className="px-4 py-2 text-center text-[13px] font-bold text-emerald-600">
-                              {score === null || score === undefined ? '—' : ((score * criteria.weight) / 100).toFixed(2)}
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </Fragment>
-                  ))}
-                  <tr className="border-t-2 border-slate-200 bg-blue-50/30">
-                    <td colSpan={2} className="px-4 py-3.5 text-center text-[12.5px] font-bold uppercase tracking-wide text-slate-800">
-                      Tổng điểm hướng dẫn ({preview.gradedCount}/{preview.totalCriteria} tiêu chí)
-                    </td>
-                    <td className="px-4 py-3.5 text-center text-[13px] font-bold text-blue-700">100%</td>
-                    <td className="px-4 py-3.5 text-center font-bold text-slate-300">—</td>
-                    <td className="px-4 py-3.5 text-center text-[16px] font-extrabold text-blue-700">
-                      {headerScore === null ? '—' : headerScore.toFixed(1)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+              <RubricScoreTable
+                groups={rubricGroups}
+                values={inputs}
+                onChange={handleScoreChange}
+                disabled={!canEdit || isBusy}
+                errors={scoreErrors}
+                total={headerScore}
+                textInput
+              />
+
+              {belowPassScore && (
+                <div
+                  role="alert"
+                  className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-[12.5px] font-semibold text-[#DC2626]"
+                >
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                  <span>{belowPassMessage}</span>
+                </div>
+              )}
 
               <div className="mt-4">
                 <label htmlFor="advisor-grade-comment" className="mb-1.5 block text-[13px] font-semibold text-slate-700">
@@ -432,7 +392,12 @@ function AdvisorGradingDialogBody({ topic, onClose }: AdvisorGradingDialogProps 
             <>
               <span className="mr-auto text-[12.5px] font-semibold text-amber-700">
                 {isSubmitted ? 'Nộp lại sẽ thay điểm hướng dẫn đã nộp.' : 'Nộp phiếu sẽ ghi nhận điểm hướng dẫn.'}
-                {lockAt && ` Bạn vẫn sửa được đến ${formatAdvisorGradeDateTime(lockAt)}.`} Xác nhận{' '}
+                {belowPassScore ? (
+                  <span className="text-[#DC2626]"> {belowPassMessage}</span>
+                ) : (
+                  lockAt && ` Bạn vẫn sửa được đến ${formatAdvisorGradeDateTime(lockAt)}.`
+                )}{' '}
+                Xác nhận{' '}
                 {isSubmitted ? 'nộp lại' : 'nộp'}?
               </span>
               <Button variant="outline" disabled={submitSheet.isPending} onClick={() => setConfirmSubmit(false)}>

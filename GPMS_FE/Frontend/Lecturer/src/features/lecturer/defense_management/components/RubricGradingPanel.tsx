@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
   CheckCircle2,
@@ -10,6 +10,11 @@ import {
 import { isApiError } from '@/shared/types'
 import {
   Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   Skeleton,
 } from '@/shared/components/ui'
 import { formatDate } from '@/shared/utils'
@@ -20,7 +25,9 @@ import {
 } from '../hooks/useExaminerReview'
 import { examinerReviewService } from '../services/examinerReview.service'
 import { MeetingLocation } from './MeetingLocation'
+import { decisionByScore, REVIEW_PASS_SCORE, weightedTotal } from '../utils/reviewEligibility'
 import { RubricSheetExportActions } from './RubricSheetExportActions'
+import { RubricScoreTable } from './RubricScoreTable'
 import type {
   ExaminerEvaluation,
   ExaminerEvaluationRequest,
@@ -33,12 +40,14 @@ interface RubricGradingFormProps {
   evaluation: ExaminerEvaluation
   assignment: MyExaminerAssignment
   lecturerName: string
+  onDirtyChange?: (isDirty: boolean) => void
 }
 
 const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
   evaluation,
   assignment,
   lecturerName,
+  onDirtyChange,
 }) => {
   const saveMutation = useSaveExaminerEvaluation(
     evaluation.examinerAssignmentPublicId,
@@ -68,31 +77,58 @@ const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
   )
   const [question1, setQuestion1] = useState(() => evaluation.question1 ?? '')
   const [question2, setQuestion2] = useState(() => evaluation.question2 ?? '')
-  const [decision, setDecision] = useState<'APPROVED' | 'REJECTED' | null>(
-    () =>
-      evaluation.decision === 'APPROVED' || evaluation.decision === 'REJECTED'
-        ? evaluation.decision
-        : null,
-  )
   const [serverError, setServerError] = useState<string | null>(null)
 
+  // So với bản đã lưu để cảnh báo trước khi rời phiếu
+  const snapshot = JSON.stringify([criteriaScores, generalComment, question1, question2])
+  const [savedSnapshot, setSavedSnapshot] = useState(snapshot)
+  const isDirty = !isLocked && snapshot !== savedSnapshot
 
-  // Confirm dialog
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+    return () => onDirtyChange?.(false)
+  }, [isDirty, onDirtyChange])
 
-  // Live calculation of preview score
-  const calculatedTotal = useMemo(() => {
-    let total = 0
-    evaluation.sheet.groups.forEach((g) => {
-      g.criteria.forEach((c) => {
-        const valStr = criteriaScores[c.criteriaPublicId]?.trim()
-        if (valStr && SCORE_REGEX.test(valStr)) {
-          const num = parseFloat(valStr)
-          total += (num * c.weight) / 100
-        }
-      })
-    })
-    return Math.round(total * 10) / 10
-  }, [evaluation, criteriaScores])
+
+  // Hộp xác nhận trước khi nộp phiếu chính thức (giống Chấm điểm Hội đồng)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+
+  // Điểm của từng tiêu chí đã nhập hợp lệ (kèm trọng số)
+  const enteredScores = useMemo(
+    () =>
+      evaluation.sheet.groups
+        .flatMap((g) => g.criteria)
+        .map((c) => ({ weight: c.weight, value: criteriaScores[c.criteriaPublicId]?.trim() ?? '' })),
+    [evaluation, criteriaScores],
+  )
+  const validScores = enteredScores
+    .filter((c) => SCORE_REGEX.test(c.value))
+    .map((c) => ({ weight: c.weight, score: parseFloat(c.value) }))
+  const calculatedTotal = weightedTotal(validScores)
+  const rubricGroups = useMemo(
+    () =>
+      evaluation.sheet.groups.map((g) => ({
+        id: g.groupPublicId,
+        name: g.name,
+        criteria: g.criteria.map((c) => ({ id: c.criteriaPublicId, name: c.name, weight: c.weight })),
+      })),
+    [evaluation.sheet.groups],
+  )
+  const isFullyScored = enteredScores.length > 0 && validScores.length === enteredScores.length
+
+  // Trong buổi bảo vệ quyết định "đủ điều kiện" được giữ nguyên nên điểm không được xuống dưới mức đạt
+  const isBelowPassInDefense =
+    !isLocked && defenseOnly && isFullyScored && calculatedTotal < REVIEW_PASS_SCORE
+  const belowPassMessage = `Sinh viên đã ra Hội đồng: điểm phiếu phải từ ${REVIEW_PASS_SCORE} trở lên, không thể lưu điểm ${calculatedTotal.toFixed(1)}.`
+
+  // Điều kiện bảo vệ: đang chấm thì tự tính theo điểm đang nhập; phiếu khóa hoặc đang trong buổi bảo vệ
+  // (quyết định không đổi) thì hiện quyết định đã lưu
+  const eligibility =
+    isLocked || defenseOnly
+      ? evaluation.decision
+      : isFullyScored
+        ? decisionByScore(calculatedTotal)
+        : null
 
   const handleScoreChange = (criteriaId: string, val: string) => {
     setCriteriaScores((prev) => ({ ...prev, [criteriaId]: val }))
@@ -135,7 +171,8 @@ const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
     return isValid
   }
 
-  const doSubmit = (submit: boolean) => {
+  // confirmed = true khi người dùng đã bấm "Xác nhận nộp phiếu" trong hộp xác nhận
+  const doSubmit = (submit: boolean, confirmed = false) => {
     setServerError(null)
 
     if (!validateScores(submit)) {
@@ -144,6 +181,11 @@ const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
           ? 'Vui lòng chấm điểm đầy đủ và hợp lệ cho tất cả các tiêu chí trước khi nộp phiếu.'
           : 'Có một số điểm tiêu chí chưa đúng định dạng. Vui lòng kiểm tra lại.',
       )
+      return
+    }
+
+    if (isBelowPassInDefense) {
+      setServerError(belowPassMessage)
       return
     }
 
@@ -160,6 +202,12 @@ const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
       }
     }
 
+    // Dữ liệu hợp lệ: nộp chính thức thì hỏi xác nhận trước, chưa gửi request
+    if (submit && !confirmed) {
+      setConfirmOpen(true)
+      return
+    }
+
     const payload: ExaminerEvaluationRequest = {
       criteriaScores: Object.entries(criteriaScores).map(([id, val]) => ({
         criteriaPublicId: id,
@@ -168,11 +216,12 @@ const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
       generalComment: generalComment.trim() || null,
       question1: question1.trim() || null,
       question2: question2.trim() || null,
-      decision,
       submit,
     }
 
     saveMutation.mutate(payload, {
+      onSuccess: () => setSavedSnapshot(snapshot),
+      onSettled: () => setConfirmOpen(false),
       onError: (err) => {
         if (isApiError(err)) {
           setServerError(
@@ -208,20 +257,6 @@ const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
           <h2 className="text-base font-bold text-[#1565C0] tracking-tight uppercase">
             Rubric đánh giá đồ án tốt nghiệp dành cho cán bộ đọc phản biện
           </h2>
-          <div className="flex items-center gap-2 mt-1">
-            <span className="text-xs text-slate-500 font-mono">
-              Phân công: PB {assignment.examinerOrder} · Hội đồng {assignment.councilCode}
-            </span>
-            {evaluation.sheet.status === 'SUBMITTED' ? (
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                Đã nộp ({evaluation.sheet.roundedTotalScore?.toFixed(1) ?? '—'}đ)
-              </span>
-            ) : (
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                Bản nháp
-              </span>
-            )}
-          </div>
         </div>
 
         {/* Không còn bước tải file nhận xét: phiếu chấm sau khi bấm Nộp chính là bản nhận xét phản biện */}
@@ -236,7 +271,7 @@ const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
             <span>
               {!evaluation.editable
                 ? 'Sinh viên đã được xếp ca bảo vệ hoặc hoàn tất.'
-                : `Chỉ chấm từ ${evaluation.gradingStartAt ? formatDate(evaluation.gradingStartAt, 'short') : ''} đến ${evaluation.gradingCloseAt ? formatDate(evaluation.gradingCloseAt, 'short') : ''}.`}
+                : `Chỉ chấm từ ${evaluation.gradingStartAt ? formatDate(evaluation.gradingStartAt, 'short') : ''}${evaluation.gradingCloseAt ? ` đến ${formatDate(evaluation.gradingCloseAt, 'short')}` : ''}.`}
             </span>
           </div>
         </div>
@@ -261,12 +296,27 @@ const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
             GV Hướng dẫn
           </div>
           <div className="font-bold text-xs text-slate-900 truncate">
-            {assignment.topicName ? 'TS. Vũ Thị Lan' : 'Đang cập nhật'}
+            {assignment.supervisorName || 'Chưa cập nhật'}
           </div>
-          <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
-            <span>Điểm HD: <strong className="text-slate-800 font-semibold">9.0</strong></span>
+          {assignment.coSupervisorName && (
+            <div className="text-[11px] text-slate-500 truncate">Đồng HD: {assignment.coSupervisorName}</div>
+          )}
+          <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5">
+            <span>
+              Điểm HD:{' '}
+              <strong className="text-slate-800 font-semibold">
+                {assignment.sheetStatus !== 'SUBMITTED'
+                  ? 'Hiện sau khi bạn nộp phiếu'
+                  : (assignment.advisorScore?.toFixed(1) ?? 'Chưa có')}
+              </strong>
+            </span>
             <span>·</span>
-            <span>Tỷ lệ trùng lặp: <strong className="text-emerald-700 font-semibold">8%</strong></span>
+            <span>
+              Tỷ lệ trùng lặp:{' '}
+              <strong className="text-slate-800 font-semibold">
+                {assignment.plagiarismRate != null ? `${assignment.plagiarismRate}%` : 'Chưa có'}
+              </strong>
+            </span>
           </div>
         </div>
 
@@ -297,49 +347,41 @@ const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
         </div>
       </div>
 
-      {/* 3. Personnel & Student Info Details matching Image 1 */}
-      <div className="bg-slate-50/50 border border-slate-200/60 rounded-xl p-4 text-xs space-y-2 leading-relaxed">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-700">
+      {/* 3. Thông tin cán bộ & sinh viên: 5 dòng như phiếu Hội đồng */}
+      <div className="space-y-1.5 text-xs text-slate-700 leading-relaxed border-b border-slate-100 pb-4">
+        <div>
+          <b>Họ và tên cán bộ phản biện:</b> {lecturerName}
+        </div>
+        <div>
+          <b>Đơn vị công tác:</b> {assignment.examinerOrganization || 'Chưa cập nhật'}
+        </div>
+        <div>
+          <b>Họ và tên sinh viên:</b> <span className="font-bold text-slate-900">{assignment.studentName}</span>
+        </div>
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
           <div>
-            <span className="text-slate-500">Họ và tên cán bộ phản biện: </span>
-            <strong className="text-slate-900 font-bold">{lecturerName}</strong>
+            <b>Mã sinh viên:</b> <span className="font-mono">{assignment.studentCode}</span>
           </div>
           <div>
-            <span className="text-slate-500">Đơn vị công tác: </span>
-            <strong className="text-slate-900 font-semibold">Khoa Công nghệ Thông tin – Đại học Thủy Lợi</strong>
+            <b>Ngành học:</b> {assignment.majorName || '—'}
+          </div>
+          <div>
+            <b>Lớp:</b> {assignment.className || '—'}
           </div>
         </div>
-
-        <div className="border-t border-slate-200/60 pt-2 grid grid-cols-1 sm:grid-cols-3 gap-2 text-slate-700">
-          <div>
-            <span className="text-slate-500">Họ và tên sinh viên: </span>
-            <strong className="text-slate-900 font-bold">{assignment.studentName}</strong>
-          </div>
-          <div>
-            <span className="text-slate-500">Mã sinh viên: </span>
-            <strong className="text-slate-900 font-mono font-bold">{assignment.studentCode}</strong>
-          </div>
-          <div>
-            <span className="text-slate-500">Lớp: </span>
-            <strong className="text-slate-900 font-semibold">{assignment.className || '—'}</strong>
-          </div>
-        </div>
-
-        <div className="border-t border-slate-200/60 pt-2 text-slate-700">
-          <span className="text-slate-500">Tên đề tài: </span>
-          <strong className="text-slate-900 font-bold">{assignment.topicName || 'Chưa có tên đề tài'}</strong>
+        <div>
+          <b>Tên đề tài:</b>{' '}
+          <span className="font-bold text-slate-900">{assignment.topicName || 'Chưa có tên đề tài'}</span>
         </div>
       </div>
 
       {/* 4. Nhận xét textarea */}
       <div className="space-y-1.5">
-        <div className="flex items-center justify-between">
-          <label className="text-xs font-bold text-slate-900">
-            Nhận xét <span className="text-rose-500">*</span>
-          </label>
-          <span className="text-[11px] text-slate-400">
-            Nêu rõ ưu, nhược điểm và những nội dung cần chỉnh sửa trong đồ án, câu hỏi (nếu có).
-          </span>
+        <label className="block text-xs font-bold text-slate-900">
+          Nhận xét: <span className="text-rose-600 font-extrabold">*</span>
+        </label>
+        <div className="text-[11.5px] text-slate-400 italic">
+          Nêu rõ ưu, nhược điểm và những nội dung cần chỉnh sửa trong đồ án, câu hỏi (nếu có).
         </div>
         <textarea
           rows={3}
@@ -393,130 +435,54 @@ const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
           </span>
         </div>
 
-        {/* Panel chấm điểm hẹp (nằm cạnh danh sách SV): cột tiêu chí tự xuống dòng, cột điểm luôn hiện;
-            màn quá hẹp thì cuộn ngang thay vì cắt mất ô nhập điểm */}
-        <div className="border border-slate-200 rounded-xl overflow-x-auto shadow-2xs">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-              <tr>
-                <th className="py-2.5 px-3.5 min-w-[140px]">Tiêu chí đánh giá</th>
-                <th className="py-2.5 px-2 w-16 text-center whitespace-nowrap">Trọng số</th>
-                <th className="py-2.5 px-2 w-16 text-center whitespace-nowrap">Quy đổi</th>
-                <th className="py-2.5 px-2 w-28 text-center whitespace-nowrap">Điểm (0–10)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {evaluation.sheet.groups.map((group, gIdx) => (
-                <React.Fragment key={group.groupPublicId}>
-                  <tr className="bg-slate-100/70 border-y border-slate-200 font-bold text-slate-800 text-[11.5px]">
-                    <td colSpan={4} className="py-2 px-3.5">
-                      {gIdx + 1}. {group.name}
-                    </td>
-                  </tr>
-
-                  {group.criteria.map((c, cIdx) => {
-                    const scoreStr = criteriaScores[c.criteriaPublicId]?.trim()
-                    const scoreVal = scoreStr && SCORE_REGEX.test(scoreStr) ? parseFloat(scoreStr) : null
-                    const converted = scoreVal !== null ? ((scoreVal * c.weight) / 100).toFixed(1) : '—'
-                    const errorMsg = scoreErrors[c.criteriaPublicId]
-
-                    return (
-                      <tr
-                        key={c.criteriaPublicId}
-                        className="border-b border-slate-100 hover:bg-slate-50/60 transition-colors"
-                      >
-                        <td className="py-2.5 px-3.5 text-slate-800 leading-snug font-medium">
-                          {gIdx + 1}.{cIdx + 1} {c.name}
-                        </td>
-                        <td className="py-2.5 px-3 text-center text-slate-500 font-medium">
-                          {c.weight}%
-                        </td>
-                        <td className="py-2.5 px-3 text-center font-mono font-semibold text-slate-600">
-                          {converted}
-                        </td>
-                        <td className="py-2.5 px-2 text-center whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              disabled={isLocked}
-                              value={criteriaScores[c.criteriaPublicId] ?? ''}
-                              onChange={(e) =>
-                                handleScoreChange(c.criteriaPublicId, e.target.value)
-                              }
-                              placeholder="0"
-                              className={`w-14 text-center text-xs font-bold py-1 px-1 rounded-lg border transition ${errorMsg
-                                  ? 'border-[#DC2626] bg-rose-50 text-[#DC2626]'
-                                  : 'border-slate-200 bg-white focus:ring-2 focus:ring-[#1565C0]/20 focus:border-[#1565C0]'
-                                }`}
-                            />
-                            <span className="text-[11px] text-slate-400">/ 10</span>
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </React.Fragment>
-              ))}
-
-              {/* Row TỔNG */}
-              <tr className="bg-blue-50/50 font-bold border-t-2 border-slate-200 text-xs">
-                <td className="py-3 px-3.5 text-[#1565C0] uppercase tracking-wide">
-                  TỔNG
-                </td>
-                <td className="py-3 px-3 text-center text-slate-700">100%</td>
-                <td className="py-3 px-3 text-center font-mono text-[#1565C0]">
-                  {calculatedTotal.toFixed(1)}
-                </td>
-                <td className="py-3 px-2 text-center text-sm font-bold text-[#1565C0] whitespace-nowrap">
-                  {calculatedTotal.toFixed(1)} / 10
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <RubricScoreTable
+          groups={rubricGroups}
+          values={criteriaScores}
+          onChange={handleScoreChange}
+          disabled={isLocked}
+          errors={scoreErrors}
+          total={validScores.length > 0 ? calculatedTotal : null}
+        />
       </div>
 
-      {/* 7. Đề xuất điều kiện bảo vệ * */}
-      <div className="space-y-2 pt-1">
-        <label className="text-xs font-bold text-slate-900 block">
-          Đề xuất điều kiện bảo vệ <span className="text-rose-500">*</span>
-        </label>
+      {/* 7. Điều kiện bảo vệ: chỉ hiển thị, tự xác định theo điểm */}
+      <div className="space-y-2 pt-1" role="group" aria-label="Điều kiện bảo vệ">
+        <div className="text-xs font-bold text-slate-900">Điều kiện bảo vệ</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-lg">
-          <button
-            type="button"
-            disabled={isLocked || defenseOnly}
-            onClick={() => setDecision('APPROVED')}
-            className={`p-3 rounded-xl border-2 text-left transition flex items-center justify-between cursor-pointer disabled:cursor-not-allowed ${decision === 'APPROVED'
+          <div
+            aria-current={eligibility === 'APPROVED' ? 'true' : undefined}
+            className={`p-3 rounded-xl border-2 flex items-center gap-2 ${eligibility === 'APPROVED'
                 ? 'border-emerald-600 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-500/20'
-                : 'border-slate-200 hover:border-slate-300 bg-white text-slate-700'
+                : 'border-slate-200 bg-white text-slate-400'
               }`}
           >
-            <div className="flex items-center gap-2">
-              <CheckCircle2
-                className={`w-4 h-4 ${decision === 'APPROVED' ? 'text-emerald-600' : 'text-slate-400'}`}
-              />
-              <span className="font-bold text-xs">Đủ điều kiện bảo vệ</span>
-            </div>
-          </button>
+            <CheckCircle2
+              className={`w-4 h-4 ${eligibility === 'APPROVED' ? 'text-emerald-600' : 'text-slate-300'}`}
+            />
+            <span className="font-bold text-xs">Đủ điều kiện bảo vệ</span>
+          </div>
 
-          <button
-            type="button"
-            disabled={isLocked || defenseOnly}
-            onClick={() => setDecision('REJECTED')}
-            className={`p-3 rounded-xl border-2 text-left transition flex items-center justify-between cursor-pointer disabled:cursor-not-allowed ${decision === 'REJECTED'
+          <div
+            aria-current={eligibility === 'REJECTED' ? 'true' : undefined}
+            className={`p-3 rounded-xl border-2 flex items-center gap-2 ${eligibility === 'REJECTED'
                 ? 'border-rose-600 bg-rose-50 text-rose-900 ring-2 ring-rose-500/20'
-                : 'border-slate-200 hover:border-slate-300 bg-white text-slate-700'
+                : 'border-slate-200 bg-white text-slate-400'
               }`}
           >
-            <div className="flex items-center gap-2">
-              <XCircle
-                className={`w-4 h-4 ${decision === 'REJECTED' ? 'text-rose-600' : 'text-slate-400'}`}
-              />
-              <span className="font-bold text-xs">Không đủ điều kiện bảo vệ</span>
-            </div>
-          </button>
+            <XCircle
+              className={`w-4 h-4 ${eligibility === 'REJECTED' ? 'text-rose-600' : 'text-slate-300'}`}
+            />
+            <span className="font-bold text-xs">Không đủ điều kiện bảo vệ</span>
+          </div>
         </div>
+        <p className="text-[11px] text-slate-500">
+          {defenseOnly
+            ? 'Trong buổi bảo vệ, quyết định phản biện được giữ nguyên.'
+            : `Tự xác định theo điểm: từ ${REVIEW_PASS_SCORE} là đủ điều kiện. Quyết định được ghi nhận khi nộp phiếu.`}
+        </p>
+        {isBelowPassInDefense && (
+          <p className="text-xs font-bold text-[#DC2626]">{belowPassMessage}</p>
+        )}
       </div>
 
 
@@ -559,11 +525,71 @@ const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
             onClick={() => doSubmit(true)}
           >
             <Send className="w-3.5 h-3.5 mr-1.5" />
-            {saveMutation.isPending ? 'Đang lưu...' : 'Lưu'}
+            {saveMutation.isPending
+              ? 'Đang nộp...'
+              : evaluation.sheet.status === 'SUBMITTED'
+                ? 'Nộp lại phiếu'
+                : 'Nộp phiếu chính thức'}
           </Button>
         </div>
       )}
       </div>
+
+      <Dialog open={confirmOpen} onOpenChange={(open) => !saveMutation.isPending && setConfirmOpen(open)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">Xác nhận nộp phiếu phản biện</DialogTitle>
+          </DialogHeader>
+          <div className="text-xs text-slate-600 space-y-2.5">
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+              <div className="flex justify-between gap-3">
+                <span className="font-semibold">Sinh viên:</span>
+                <b className="text-slate-900 text-right">
+                  {assignment.studentName} ({assignment.studentCode})
+                </b>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="font-semibold">Phân công:</span>
+                <b className="text-slate-800 text-right">
+                  PB {assignment.examinerOrder} · {assignment.councilName}
+                </b>
+              </div>
+              <div className="flex justify-between items-center gap-3">
+                <span className="font-semibold">Điểm bạn chấm:</span>
+                <span className="text-xl font-black text-[#1565C0]">
+                  {calculatedTotal.toFixed(1)} <span className="text-xs text-slate-400">/ 10</span>
+                </span>
+              </div>
+              {(eligibility === 'APPROVED' || eligibility === 'REJECTED') && (
+                <div className="flex justify-between gap-3">
+                  <span className="font-semibold">Điều kiện bảo vệ:</span>
+                  <b className={eligibility === 'APPROVED' ? 'text-emerald-700' : 'text-rose-700'}>
+                    {eligibility === 'APPROVED' ? 'Đủ điều kiện' : 'Không đủ điều kiện'}
+                  </b>
+                </div>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-500 italic">
+              {defenseOnly
+                ? 'Phiếu sẽ được nộp lại với điểm mới. Bạn vẫn sửa được tới khi Chủ tịch bấm Hoàn tất bảo vệ.'
+                : 'Sau khi nộp, quyết định phản biện được ghi nhận chính thức. Hãy kiểm tra lại điểm, nhận xét và câu hỏi trước khi nộp.'}
+            </p>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmOpen(false)}
+              disabled={saveMutation.isPending}
+            >
+              Xem lại
+            </Button>
+            <Button size="sm" onClick={() => doSubmit(true, true)} disabled={saveMutation.isPending}>
+              {saveMutation.isPending ? 'Đang nộp...' : 'Xác nhận nộp phiếu'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
     </div>
   )
@@ -571,13 +597,15 @@ const RubricGradingForm: React.FC<RubricGradingFormProps> = ({
 
 interface RubricGradingPanelProps {
   assignment: MyExaminerAssignment
+  onDirtyChange?: (isDirty: boolean) => void
 }
 
 export const RubricGradingPanel: React.FC<RubricGradingPanelProps> = ({
   assignment,
+  onDirtyChange,
 }) => {
   const { data: myInfo } = useMyInfo()
-  const { data: evaluation, isPending, isError } = useExaminerEvaluation(
+  const { data: evaluation, isPending } = useExaminerEvaluation(
     assignment.examinerAssignmentPublicId,
   )
 
@@ -597,7 +625,7 @@ export const RubricGradingPanel: React.FC<RubricGradingPanelProps> = ({
     )
   }
 
-  if (isError || !evaluation) {
+  if (!evaluation) {
     return (
       <div className="p-12 text-center text-xs text-rose-600">
         Không thể tải phiếu chấm phản biện của sinh viên này. Vui lòng thử lại.
@@ -615,6 +643,7 @@ export const RubricGradingPanel: React.FC<RubricGradingPanelProps> = ({
       evaluation={evaluation}
       assignment={assignment}
       lecturerName={lecturerName}
+      onDirtyChange={onDirtyChange}
     />
   )
 }

@@ -24,6 +24,15 @@ import {
   printHtmlDocument,
   timeOf,
 } from '../utils/minutesDocument'
+import {
+  appendMissingQuestions,
+  buildExaminerQuestionsText,
+  hasOnlyEmptyAnswers,
+} from '../utils/minutesQuestions'
+
+// Font biên bản giống file xuất (minutesDocument.ts). Không dùng font-serif của Tailwind: nó ưu tiên Georgia,
+// thiếu chữ tiếng Việt dựng sẵn nên dấu bị tách (ví dụ "Phâ`n", "Hội đô`ng")
+const MINUTES_FONT = "font-['Times_New_Roman',Times,serif]"
 
 interface StudentMinutesDialogProps {
   defenseAssignmentPublicId: string | null
@@ -118,7 +127,11 @@ const MinutesForm: React.FC<MinutesFormProps> = ({ minutes, members, score, onCl
   const finalized = minutes.status === 'FINALIZED'
 
   const [presentationSummary, setPresentationSummary] = useState(minutes.presentationSummary ?? '')
-  const [qaContent, setQaContent] = useState(minutes.qaContent ?? '')
+  const examinerQuestions = minutes.examinerQuestions ?? []
+  // Biên bản còn sửa được và chưa có phần câu hỏi: điền sẵn câu hỏi của GVPB (chỉ lưu khi Thư ký bấm lưu)
+  const [qaContent, setQaContent] = useState(
+    () => minutes.qaContent || (editable ? buildExaminerQuestionsText(examinerQuestions) : ''),
+  )
   const [councilConclusion, setCouncilConclusion] = useState(minutes.councilConclusion ?? '')
   const [revisionRequired, setRevisionRequired] = useState<boolean | null>(minutes.revisionRequired)
   const [revisionRequirement, setRevisionRequirement] = useState(minutes.revisionRequirement ?? '')
@@ -198,7 +211,7 @@ const MinutesForm: React.FC<MinutesFormProps> = ({ minutes, members, score, onCl
     })
 
   const fieldClass = (hasError?: string) =>
-    `w-full p-2.5 rounded-lg text-[13px] font-serif outline-none transition ${
+    `w-full p-2.5 rounded-lg text-[13px] ${MINUTES_FONT} outline-none transition ${
       editable
         ? `border border-dashed ${hasError ? 'border-[#DC2626]' : 'border-[#1565C0]'} bg-blue-50/20 focus:bg-white`
         : 'border border-transparent bg-transparent resize-none'
@@ -239,7 +252,7 @@ const MinutesForm: React.FC<MinutesFormProps> = ({ minutes, members, score, onCl
       </div>
 
       {/* Biên bản theo mẫu ĐH Thủy Lợi */}
-      <div className="px-8 py-6 font-serif text-[13.5px] text-black leading-relaxed space-y-3">
+      <div className={`px-8 py-6 ${MINUTES_FONT} text-[13.5px] text-black leading-relaxed space-y-3`}>
         <div className="grid grid-cols-[44%_56%] items-start">
           <div className="text-center">
             <img src={logoDhtl} alt="Trường Đại học Thủy lợi" className="h-[68px] mx-auto object-contain" />
@@ -322,7 +335,20 @@ const MinutesForm: React.FC<MinutesFormProps> = ({ minutes, members, score, onCl
         </div>
 
         <div>
-          <b>Phần trả lời câu hỏi:</b>
+          <div className="flex items-center justify-between gap-2">
+            <b>Phần trả lời câu hỏi:</b>
+            {editable && appendMissingQuestions(qaContent, examinerQuestions) !== qaContent && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setQaContent((current) => appendMissingQuestions(current, examinerQuestions))}
+                className="text-xs font-semibold font-sans"
+              >
+                Chèn câu hỏi GVPB
+              </Button>
+            )}
+          </div>
           <textarea
             rows={5}
             readOnly={!editable}
@@ -471,6 +497,11 @@ const MinutesForm: React.FC<MinutesFormProps> = ({ minutes, members, score, onCl
             biên bản bị khóa. Thư ký có thể mở lại khi Hội đồng chưa hoàn tất bảo vệ cho sinh viên.
             {revisionRequired && ' Sinh viên sẽ phải nộp lại báo cáo cuối cùng sau khi Hội đồng hoàn tất bảo vệ.'}
           </p>
+          {hasOnlyEmptyAnswers(qaContent) && (
+            <p role="alert" className="text-xs font-bold text-amber-700">
+              Chưa có nội dung ở dòng “Trả lời:” nào. Bạn vẫn muốn nộp biên bản?
+            </p>
+          )}
           <div className="flex justify-end gap-2">
             <Button variant="outline" size="sm" onClick={() => setConfirmOpen(false)} disabled={isBusy}>
               Xem lại

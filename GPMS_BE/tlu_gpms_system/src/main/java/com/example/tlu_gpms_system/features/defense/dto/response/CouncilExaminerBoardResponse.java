@@ -31,6 +31,8 @@ public class CouncilExaminerBoardResponse {
 
     // Vai trò của giảng viên đang đăng nhập trong Hội đồng
     CouncilMemberRole myRole;
+    // publicId bản ghi thành viên Hội đồng của giảng viên đang đăng nhập (để FE gắn nhãn "Bạn" đúng người)
+    UUID myMemberPublicId;
     // Là Chủ tịch / Thư ký và Hội đồng đã công bố
     boolean canAssignExaminers;
 

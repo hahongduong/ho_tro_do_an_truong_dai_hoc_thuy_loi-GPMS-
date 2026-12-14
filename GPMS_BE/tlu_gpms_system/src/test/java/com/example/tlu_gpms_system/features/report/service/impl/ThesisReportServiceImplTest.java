@@ -3,8 +3,10 @@ package com.example.tlu_gpms_system.features.report.service.impl;
 import com.example.tlu_gpms_system.common.enums.SemesterStatus;
 import com.example.tlu_gpms_system.common.utils.cloudinary.CloudinaryFunction;
 import com.example.tlu_gpms_system.common.utils.file.DocumentFileValidator;
+import com.example.tlu_gpms_system.common.utils.pdf_scanner.PlagiarismPrecheckResult;
 import com.example.tlu_gpms_system.common.utils.pdf_scanner.PlagiarismReportDto;
 import com.example.tlu_gpms_system.common.utils.pdf_scanner.PlagiarismReportExtractorService;
+import com.example.tlu_gpms_system.common.utils.pdf_scanner.StudentIdCheckStatus;
 import com.example.tlu_gpms_system.configuration.exception.AppException;
 import com.example.tlu_gpms_system.configuration.exception.ErrorCode;
 import com.example.tlu_gpms_system.features.account.entity.Account;
@@ -21,6 +23,7 @@ import com.example.tlu_gpms_system.features.outline.entity.ThesisTopic;
 import com.example.tlu_gpms_system.features.outline.enums.ThesisStage;
 import com.example.tlu_gpms_system.features.outline.enums.TopicStatus;
 import com.example.tlu_gpms_system.features.outline.service.ThesisTopicService;
+import com.example.tlu_gpms_system.features.report.dto.response.PlagiarismPrecheckResponse;
 import com.example.tlu_gpms_system.features.report.dto.response.ThesisFinalReportResponse;
 import com.example.tlu_gpms_system.features.report.dto.response.ThesisProgressReportResponse;
 import com.example.tlu_gpms_system.features.report.entity.FinalReportStatus;
@@ -603,27 +606,31 @@ class ThesisReportServiceImplTest {
 
     // submitProgressReport(UUID topicPublicId, MultipartFile file, String supervisorNote)
     @Test
-    @UnitTestCase(id = "UTC013", method = "submitProgressReport", type = Type.ABNORMAL,
-            precondition = "Học kỳ 1 năm học 2025-2026 has not configured a report submission deadline",
+    @UnitTestCase(id = "UTC013", method = "submitProgressReport", type = Type.NORMAL,
+            precondition = "Học kỳ 1 năm học 2025-2026 has not configured a report submission deadline (no time limit); lecturer Trần Minh Tuấn is the main supervisor of the in-progress topic with approved outline",
             input = "topicPublicId = topic \"Hệ thống quản lý đồ án tốt nghiệp\"\n" +
                     "file = PDF file \"64KTPM1_2251172401_NguyenVanAn.pdf\" (1024 bytes)\n" +
                     "supervisorNote = \"Đạt tiến độ\"",
-            exception = "Chưa cấu hình thời hạn nộp báo cáo cho học kỳ này")
-    void UTC013_submitProgressReport_deadlineNotConfigured_throwAppException() {
+            returns = "The submission is accepted without a time limit: a new progress report is saved with the uploaded file URL and note \"Đạt tiến độ\"",
+            log = "\"GVHD đã nộp phiếu theo dõi tiến độ.\"")
+    void UTC013_submitProgressReport_deadlineNotConfigured_saveProgressReportWithoutTimeLimit() {
         MultipartFile file = createFile(VALID_PDF_NAME, 1024L);
+        String uploadedUrl = "https://res.cloudinary.com/gpms/progress-1.pdf";
         given(authenticationService.getAccountInfo()).willReturn(mainSupervisorAccount);
         given(teacherService.findTeacherByEmail(mainSupervisorAccount.getEmail())).willReturn(Optional.of(mainSupervisor));
         given(thesisTopicService.getTopicByPublicId(stage3Topic.getPublicId())).willReturn(Optional.of(stage3Topic));
         given(deadlineCheckService.getNopBaoCaoVaPhieuTheoDoiDeadline(ongoingSemester.getId()))
                 .willReturn(Optional.empty());
+        given(cloudinaryFunction.uploadFile(file)).willReturn(uploadedUrl);
+        given(thesisProgressReportRepository.findByThesisTopicId(stage3Topic.getId())).willReturn(Optional.empty());
 
-        assertThatThrownBy(() -> thesisReportService.submitProgressReport(stage3Topic.getPublicId(), file, "Đạt tiến độ"))
-                .isInstanceOf(AppException.class)
-                .hasMessage("Chưa cấu hình thời hạn nộp báo cáo cho học kỳ này")
-                .extracting("errorCode")
-                .isEqualTo(ErrorCode.REPORT_DEADLINE_NOT_FOUND);
+        thesisReportService.submitProgressReport(stage3Topic.getPublicId(), file, "Đạt tiến độ");
 
-        verifyNoInteractions(thesisProgressReportRepository, cloudinaryFunction);
+        ArgumentCaptor<ThesisProgressReport> captor = ArgumentCaptor.forClass(ThesisProgressReport.class);
+        verify(thesisProgressReportRepository).save(captor.capture());
+        ThesisProgressReport saved = captor.getValue();
+        assertThat(saved.getProgressFile()).isEqualTo(uploadedUrl);
+        assertThat(saved.getSupervisorNote()).isEqualTo("Đạt tiến độ");
     }
 
     // submitProgressReport(UUID topicPublicId, MultipartFile file, String supervisorNote)
@@ -2522,5 +2529,179 @@ class ThesisReportServiceImplTest {
 
         verifyNoInteractions(thesisFinalReportRepository, notificationService);
         verify(thesisTopicService, never()).save(any());
+    }
+
+    // ===== precheckPlagiarismReport =====
+
+    // precheckPlagiarismReport(UUID finalReportPublicId, MultipartFile plagiarismFile)
+    @Test
+    @UnitTestCase(id = "UTC081", method = "precheckPlagiarismReport", type = Type.NORMAL,
+            precondition = "Lecturer Trần Minh Tuấn is the main supervisor of student Nguyễn Văn An (code 2251172401); the final report is PENDING; the document name in the plagiarism PDF contains exactly one student code 2251172401, plagiarism score 18.5%",
+            input = "finalReportPublicId = final report of student Nguyễn Văn An\n" +
+                    "plagiarismFile = PDF file \"64KTPM1_2251172401_NguyenVanAn.pdf\" (2048 bytes)",
+            returns = "The student code check result is MATCHED (no warning shown); the response shows document name \"64KTPM1_2251172401_NguyenVanAn\" and score 18.5; nothing is saved")
+    void UTC081_precheckPlagiarismReport_studentCodeMatched_returnMatched() throws IOException {
+        MultipartFile plagiarismFile = createFile(VALID_PDF_NAME, 2048L);
+        ThesisFinalReport report = buildFinalReport(530L, stage3Topic, FinalReportStatus.PENDING, openDeadline);
+        PlagiarismReportDto dto = new PlagiarismReportDto("64KTPM1_2251172401_NguyenVanAn", "2251172401", 18.5, "80/80", List.of(), "PDFBOX_REGEX");
+
+        given(authenticationService.getAccountInfo()).willReturn(mainSupervisorAccount);
+        given(teacherService.findTeacherByEmail(mainSupervisorAccount.getEmail())).willReturn(Optional.of(mainSupervisor));
+        given(thesisFinalReportRepository.findByPublicId(report.getPublicId())).willReturn(Optional.of(report));
+        given(plagiarismReportExtractorService.precheck(plagiarismFile, "2251172401"))
+                .willReturn(new PlagiarismPrecheckResult(dto, StudentIdCheckStatus.MATCHED));
+
+        PlagiarismPrecheckResponse response = thesisReportService.precheckPlagiarismReport(report.getPublicId(), plagiarismFile);
+
+        verify(plagiarismReportExtractorService).precheck(eq(plagiarismFile), eq("2251172401"));
+        assertThat(response.getStudentIdStatus()).isEqualTo(StudentIdCheckStatus.MATCHED);
+        assertThat(response.getDocumentName()).isEqualTo("64KTPM1_2251172401_NguyenVanAn");
+        assertThat(response.getSimilarityScore()).isEqualTo(18.5);
+        verify(thesisFinalReportRepository, never()).save(any());
+        verifyNoInteractions(cloudinaryFunction, notificationService);
+    }
+
+    // precheckPlagiarismReport(UUID finalReportPublicId, MultipartFile plagiarismFile)
+    @Test
+    @UnitTestCase(id = "UTC082", method = "precheckPlagiarismReport", type = Type.NORMAL,
+            precondition = "Lecturer Trần Minh Tuấn is the main supervisor of student Nguyễn Văn An (code 2251172401); the final report is PENDING; the document name in the plagiarism PDF is \"K64_DATN_Dot1_Check_CNTT_64CNTT1_NguyenVanAn\" (no student code), plagiarism score 13%",
+            input = "finalReportPublicId = final report of student Nguyễn Văn An\n" +
+                    "plagiarismFile = PDF file \"K64_DATN_Dot1_Check_CNTT_64CNTT1_NguyenVanAn.pdf\" (2048 bytes)",
+            returns = "The student code check result is UNVERIFIED so the lecturer sees the warning \"Thông tin có thể không khớp!\" but can still continue; nothing is saved")
+    void UTC082_precheckPlagiarismReport_noStudentCodeInDocumentName_returnUnverified() throws IOException {
+        MultipartFile plagiarismFile = createFile("K64_DATN_Dot1_Check_CNTT_64CNTT1_NguyenVanAn.pdf", 2048L);
+        ThesisFinalReport report = buildFinalReport(531L, stage3Topic, FinalReportStatus.PENDING, openDeadline);
+        PlagiarismReportDto dto = new PlagiarismReportDto("K64_DATN_Dot1_Check_CNTT_64CNTT1_NguyenVanAn", null, 13.0, "115/115 trang", List.of(), "PDFBOX_REGEX");
+
+        given(authenticationService.getAccountInfo()).willReturn(mainSupervisorAccount);
+        given(teacherService.findTeacherByEmail(mainSupervisorAccount.getEmail())).willReturn(Optional.of(mainSupervisor));
+        given(thesisFinalReportRepository.findByPublicId(report.getPublicId())).willReturn(Optional.of(report));
+        given(plagiarismReportExtractorService.precheck(plagiarismFile, "2251172401"))
+                .willReturn(new PlagiarismPrecheckResult(dto, StudentIdCheckStatus.UNVERIFIED));
+
+        PlagiarismPrecheckResponse response = thesisReportService.precheckPlagiarismReport(report.getPublicId(), plagiarismFile);
+
+        verify(plagiarismReportExtractorService).precheck(eq(plagiarismFile), eq("2251172401"));
+        assertThat(response.getStudentIdStatus()).isEqualTo(StudentIdCheckStatus.UNVERIFIED);
+        assertThat(response.getDocumentName()).isEqualTo("K64_DATN_Dot1_Check_CNTT_64CNTT1_NguyenVanAn");
+        assertThat(response.getSimilarityScore()).isEqualTo(13.0);
+        verify(thesisFinalReportRepository, never()).save(any());
+        verifyNoInteractions(cloudinaryFunction, notificationService);
+    }
+
+    // precheckPlagiarismReport(UUID finalReportPublicId, MultipartFile plagiarismFile)
+    @Test
+    @UnitTestCase(id = "UTC083", method = "precheckPlagiarismReport", type = Type.ABNORMAL,
+            precondition = "Lecturer Trần Minh Tuấn is the main supervisor of student Nguyễn Văn An (code 2251172401); the final report is PENDING; the document name in the plagiarism PDF contains the code of another student 2251172406",
+            input = "finalReportPublicId = final report of student Nguyễn Văn An\n" +
+                    "plagiarismFile = PDF file \"64KTPM1_2251172406_TranVanBinh.pdf\" (2048 bytes)",
+            exception = "Cảnh báo nhầm tài liệu! File báo cáo PDF có mã sinh viên không khớp với sinh viên đang duyệt.")
+    void UTC083_precheckPlagiarismReport_studentCodeOfAnotherStudent_throwAppException() throws IOException {
+        MultipartFile plagiarismFile = createFile("64KTPM1_2251172406_TranVanBinh.pdf", 2048L);
+        ThesisFinalReport report = buildFinalReport(532L, stage3Topic, FinalReportStatus.PENDING, openDeadline);
+
+        given(authenticationService.getAccountInfo()).willReturn(mainSupervisorAccount);
+        given(teacherService.findTeacherByEmail(mainSupervisorAccount.getEmail())).willReturn(Optional.of(mainSupervisor));
+        given(thesisFinalReportRepository.findByPublicId(report.getPublicId())).willReturn(Optional.of(report));
+        given(plagiarismReportExtractorService.precheck(plagiarismFile, "2251172401"))
+                .willThrow(new AppException(ErrorCode.PLAGIARISM_REPORT_STUDENT_ID_MISMATCH));
+
+        assertThatThrownBy(() -> thesisReportService.precheckPlagiarismReport(report.getPublicId(), plagiarismFile))
+                .isInstanceOf(AppException.class)
+                .hasMessage("Cảnh báo nhầm tài liệu! File báo cáo PDF có mã sinh viên không khớp với sinh viên đang duyệt.")
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.PLAGIARISM_REPORT_STUDENT_ID_MISMATCH);
+
+        verify(thesisFinalReportRepository, never()).save(any());
+    }
+
+    // precheckPlagiarismReport(UUID finalReportPublicId, MultipartFile plagiarismFile)
+    @Test
+    @UnitTestCase(id = "UTC084", method = "precheckPlagiarismReport", type = Type.ABNORMAL,
+            precondition = "Lecturer Lê Thị Hoa is only the co-supervisor of student Nguyễn Văn An; the final report is PENDING",
+            input = "finalReportPublicId = final report of student Nguyễn Văn An\n" +
+                    "plagiarismFile = PDF file \"64KTPM1_2251172401_NguyenVanAn.pdf\" (2048 bytes)",
+            exception = "Giảng viên đồng hướng dẫn chỉ có quyền xem, không có quyền thẩm định báo cáo")
+    void UTC084_precheckPlagiarismReport_coSupervisor_throwAppException() {
+        MultipartFile plagiarismFile = createFile(VALID_PDF_NAME, 2048L);
+        ThesisFinalReport report = buildFinalReport(533L, stage3Topic, FinalReportStatus.PENDING, openDeadline);
+
+        given(authenticationService.getAccountInfo()).willReturn(coSupervisorAccount);
+        given(teacherService.findTeacherByEmail(coSupervisorAccount.getEmail())).willReturn(Optional.of(coSupervisor));
+        given(thesisFinalReportRepository.findByPublicId(report.getPublicId())).willReturn(Optional.of(report));
+
+        assertThatThrownBy(() -> thesisReportService.precheckPlagiarismReport(report.getPublicId(), plagiarismFile))
+                .isInstanceOf(AppException.class)
+                .hasMessage("Giảng viên đồng hướng dẫn chỉ có quyền xem, không có quyền thẩm định báo cáo")
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FORBIDDEN);
+
+        verifyNoInteractions(plagiarismReportExtractorService);
+    }
+
+    // precheckPlagiarismReport(UUID finalReportPublicId, MultipartFile plagiarismFile)
+    @Test
+    @UnitTestCase(id = "UTC085", method = "precheckPlagiarismReport", type = Type.ABNORMAL,
+            precondition = "Lecturer Trần Minh Tuấn is the main supervisor of student Nguyễn Văn An; the final report has already been APPROVED",
+            input = "finalReportPublicId = final report of student Nguyễn Văn An\n" +
+                    "plagiarismFile = PDF file \"64KTPM1_2251172401_NguyenVanAn.pdf\" (2048 bytes)",
+            exception = "Báo cáo không ở trạng thái chờ thẩm định")
+    void UTC085_precheckPlagiarismReport_reportNotPending_throwAppException() {
+        MultipartFile plagiarismFile = createFile(VALID_PDF_NAME, 2048L);
+        ThesisFinalReport report = buildFinalReport(534L, stage3Topic, FinalReportStatus.APPROVED, openDeadline);
+
+        given(authenticationService.getAccountInfo()).willReturn(mainSupervisorAccount);
+        given(teacherService.findTeacherByEmail(mainSupervisorAccount.getEmail())).willReturn(Optional.of(mainSupervisor));
+        given(thesisFinalReportRepository.findByPublicId(report.getPublicId())).willReturn(Optional.of(report));
+
+        assertThatThrownBy(() -> thesisReportService.precheckPlagiarismReport(report.getPublicId(), plagiarismFile))
+                .isInstanceOf(AppException.class)
+                .hasMessage("Báo cáo không ở trạng thái chờ thẩm định")
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.FINAL_REPORT_NOT_PENDING);
+
+        verifyNoInteractions(plagiarismReportExtractorService);
+    }
+
+    // precheckPlagiarismReport(UUID finalReportPublicId, MultipartFile plagiarismFile)
+    @Test
+    @UnitTestCase(id = "UTC086", method = "precheckPlagiarismReport", type = Type.ABNORMAL,
+            precondition = "Lecturer Trần Minh Tuấn is the main supervisor of student Nguyễn Văn An; the final report is PENDING; the uploaded file has a .pdf extension but its content cannot be read as a PDF",
+            input = "finalReportPublicId = final report of student Nguyễn Văn An\n" +
+                    "plagiarismFile = corrupted file \"64KTPM1_2251172401_NguyenVanAn.pdf\" (2048 bytes)",
+            exception = "File tải lên chỉ nhận định dạng .doc, .docx hoặc .pdf")
+    void UTC086_precheckPlagiarismReport_unreadablePdf_throwAppException() throws IOException {
+        MultipartFile plagiarismFile = createFile(VALID_PDF_NAME, 2048L);
+        ThesisFinalReport report = buildFinalReport(535L, stage3Topic, FinalReportStatus.PENDING, openDeadline);
+
+        given(authenticationService.getAccountInfo()).willReturn(mainSupervisorAccount);
+        given(teacherService.findTeacherByEmail(mainSupervisorAccount.getEmail())).willReturn(Optional.of(mainSupervisor));
+        given(thesisFinalReportRepository.findByPublicId(report.getPublicId())).willReturn(Optional.of(report));
+        given(plagiarismReportExtractorService.precheck(plagiarismFile, "2251172401"))
+                .willThrow(new IOException("Not a PDF"));
+
+        assertThatThrownBy(() -> thesisReportService.precheckPlagiarismReport(report.getPublicId(), plagiarismFile))
+                .isInstanceOf(AppException.class)
+                .hasMessage("File tải lên chỉ nhận định dạng .doc, .docx hoặc .pdf")
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.REPORT_FILE_INVALID_FORMAT);
+    }
+
+    // precheckPlagiarismReport(UUID finalReportPublicId, MultipartFile plagiarismFile)
+    @Test
+    @UnitTestCase(id = "UTC087", method = "precheckPlagiarismReport", type = Type.ABNORMAL,
+            input = "finalReportPublicId = final report of student Nguyễn Văn An\n" +
+                    "plagiarismFile = empty PDF file \"64KTPM1_2251172401_NguyenVanAn.pdf\" (0 bytes)",
+            exception = "File tải lên không được để trống")
+    void UTC087_precheckPlagiarismReport_emptyFile_throwAppException() {
+        MultipartFile plagiarismFile = createFile(VALID_PDF_NAME, 0L);
+
+        assertThatThrownBy(() -> thesisReportService.precheckPlagiarismReport(UUID.randomUUID(), plagiarismFile))
+                .isInstanceOf(AppException.class)
+                .hasMessage("File tải lên không được để trống")
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.REPORT_FILE_EMPTY);
+
+        verifyNoInteractions(thesisFinalReportRepository, plagiarismReportExtractorService);
     }
 }

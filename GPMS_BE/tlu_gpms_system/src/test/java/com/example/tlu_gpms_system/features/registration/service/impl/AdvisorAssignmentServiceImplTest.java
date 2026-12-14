@@ -1,5 +1,6 @@
 package com.example.tlu_gpms_system.features.registration.service.impl;
 
+import com.example.tlu_gpms_system.common.utils.mail.NotificationMailSender;
 import com.example.tlu_gpms_system.common.enums.ActiveStatus;
 import com.example.tlu_gpms_system.configuration.exception.AppException;
 import com.example.tlu_gpms_system.configuration.exception.ErrorCode;
@@ -69,10 +70,12 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith({MockitoExtension.class, UtcReportExtension.class})
 class AdvisorAssignmentServiceImplTest {
@@ -110,6 +113,7 @@ class AdvisorAssignmentServiceImplTest {
     @Mock AdvisorAssignmentLockService advisorAssignmentLockService;
     @Mock AdvisorAssignmentLockRepository advisorAssignmentLockRepository;
     @Mock MajorRepository majorRepository;
+    @Mock NotificationMailSender notificationMailSender;
     @InjectMocks AdvisorAssignmentServiceImpl service;
 
     private Semester semester;
@@ -765,19 +769,18 @@ class AdvisorAssignmentServiceImplTest {
 
     @Test
     @UnitTestCase(id = "UTC024", method = "approveRegistrations", type = Type.BOUNDARY,
-            precondition = "The advisor list is not locked. The deadline for students to register supervisors exists but has no end date",
+            precondition = "The advisor list is not locked. The deadline for students to register supervisors has started and has no end date yet",
             input = IN_SEM +
                     "request = {registrationPublicIds: [registration of student 2251172001]}",
-            exception = "Thời hạn 'Đăng kí giáo viên hướng dẫn' chưa được thiết lập cho học kỳ này")
+            exception = "The registration period is still active")
     void UTC024_approveRegistrations_deadlineWithoutEndDate_throwAppException() {
         stubSemester();
         given(deadlineCheckService.getDangKyGvhdDeadline(10L)).willReturn(Optional.of(
                 SemesterDeadline.builder().startDate(LocalDateTime.now().minusDays(5)).endDate(null).build()));
 
-        assertAppError(() -> service.approveRegistrations(SEM, ApproveRegistrationsRequest.builder()
-                .registrationPublicIds(List.of(UUID.randomUUID())).build()),
-                ErrorCode.DEADLINE_NOT_CONFIGURED,
-                "Thời hạn 'Đăng kí giáo viên hướng dẫn' chưa được thiết lập cho học kỳ này");
+        assertThatThrownBy(() -> service.approveRegistrations(SEM, ApproveRegistrationsRequest.builder()
+                .registrationPublicIds(List.of(UUID.randomUUID())).build()))
+                .extracting("errorCode").isEqualTo(ErrorCode.ADVISOR_REGISTRATION_PERIOD_ACTIVE);
     }
 
     @Test
@@ -2327,5 +2330,225 @@ class AdvisorAssignmentServiceImplTest {
         assertThat(semester.getAdvisorAssignmentLockedAt()).isNotNull();
         assertThat(semester.getAdvisorAssignmentLockedBy()).isSameAs(current);
         verify(semesterService).saveSemesterEntity(semester);
+    }
+
+    // ===================== Bổ sung độ bao phủ =====================
+
+    // getWorkspace(String semesterIdStr, String majorId, String unitType, String category, String keyword)
+    @Test
+    @UnitTestCase(id = "UTC098", method = "getWorkspace", type = Type.NORMAL,
+            precondition = "The current user is an Admin (all majors). Student 2251172001 has two registrations approved by the head of major: one for TS. Nguyễn Văn An without a processing time but submitted on 2025-09-03, one for ThS. Trần Thị Bình processed on 2025-09-02. Student 2251172002 has two registrations accepted by lecturers: one for TS. Nguyễn Văn An without a processing time, submitted on 2025-09-01, one for PGS. Lê Minh Cường processed on 2025-09-02. TS. Nguyễn Văn An is listed twice as supervisor of the semester without a student limit and has no default limit",
+            input = IN_SEM +
+                    "majorId = null\n" +
+                    "unitType = null\n" +
+                    "category = null\n" +
+                    "keyword = null",
+            returns = "Counts: 1 approved, 1 received, 0 unassigned. Student 2251172001 is shown with the registration for TS. Nguyễn Văn An (submission time used when there is no processing time), student 2251172002 with the registration for PGS. Lê Minh Cường. TS. Nguyễn Văn An is shown with limit 0. The semester is shown as not locked")
+    void UTC098_getWorkspace_adminRegistrationsWithoutProcessedTime_useSubmittedTime() {
+        MajorScope admin = MajorScope.allMajors();
+        stubSemester();
+        given(majorScopeResolver.current()).willReturn(admin);
+        ThesisTopic tp1 = topic(1L, s1, null);
+        ThesisTopic tp2 = topic(2L, s2, null);
+        stubTopics(tp1, tp2);
+        AdvisorRegistration rA = reg(1L, s1, an, RegistrationStatus.HOD_APPROVED);
+        rA.setSubmittedAt(T.plusDays(2));
+        AdvisorRegistration rB = reg(2L, s1, binh, RegistrationStatus.ASSIGNED_BY_HOD);
+        rB.setProcessedAt(T.plusDays(1));
+        AdvisorRegistration rC = reg(3L, s2, an, RegistrationStatus.TEACHER_APPROVED);
+        rC.setSubmittedAt(T);
+        AdvisorRegistration rD = reg(4L, s2, cuong, RegistrationStatus.TEACHER_APPROVED);
+        rD.setProcessedAt(T.plusDays(1));
+        given(advisorRegistrationRepository.findAllWithDetailsBySemesterId(10L)).willReturn(List.of(rA, rB, rC, rD));
+        given(advisorAssignmentMapping.toStudentItem(any(ThesisTopic.class), any(AdvisorRegistration.class), anyString(), eq(admin)))
+                .willReturn(StudentAssignmentItemResponse.builder().studentCode("x").build());
+        given(teacherService.getAllActiveTeacherEntities()).willReturn(List.of(an));
+        given(advisorService.getActiveSemesterAdvisors(10L)).willReturn(List.of(
+                advisor(an, null, ActiveStatus.ACTIVE), advisor(an, null, ActiveStatus.ACTIVE)));
+
+        AdvisorAssignmentWorkspaceResponse result = service.getWorkspace(SEM, null, null, null, null);
+
+        assertThat(result.getCounts().getApproved()).isEqualTo(1);
+        assertThat(result.getCounts().getReceived()).isEqualTo(1);
+        assertThat(result.getCounts().getUnassigned()).isEqualTo(0);
+        assertThat(result.isLocked()).isFalse();
+        assertThat(result.getLecturers()).isEmpty();
+        verify(advisorAssignmentMapping).toStudentItem(tp1, rA, "APPROVED", admin);
+        verify(advisorAssignmentMapping).toStudentItem(tp2, rD, "RECEIVED", admin);
+        verify(advisorAssignmentMapping).toLecturerItem(an, 0, 0, admin);
+    }
+
+    // getWorkspace(String semesterIdStr, String majorId, String unitType, String category, String keyword)
+    @Test
+    @UnitTestCase(id = "UTC099", method = "getWorkspace", type = Type.BOUNDARY,
+            precondition = "The current user is an Admin (all majors). No student works on a graduation project in Học kỳ 1 năm học 2025-2026",
+            input = IN_SEM +
+                    "majorId = null\n" +
+                    "unitType = null\n" +
+                    "category = null\n" +
+                    "keyword = null",
+            returns = "No students and all counts are 0. The semester is shown as not locked, without lock time or locker")
+    void UTC099_getWorkspace_adminNoStudents_notLocked() {
+        stubSemester();
+        given(majorScopeResolver.current()).willReturn(MajorScope.allMajors());
+
+        AdvisorAssignmentWorkspaceResponse result = service.getWorkspace(SEM, null, null, null, null);
+
+        assertThat(result.getStudents()).isEmpty();
+        assertThat(result.getCounts().getApproved()).isEqualTo(0);
+        assertThat(result.isLocked()).isFalse();
+        assertThat(result.getLockedAt()).isNull();
+        assertThat(result.getLockedByName()).isNull();
+        verify(advisorAssignmentLockRepository, never()).findAllWithDetailsBySemesterId(any());
+    }
+
+    // toggleLockAssignment(String semesterIdStr, ToggleLockAssignmentRequest request)
+    @Test
+    @UnitTestCase(id = "UTC100", method = "toggleLockAssignment", type = Type.NORMAL,
+            precondition = PRE_OPEN + ". Student 2251172001 (co-supervised by ThS. Trần Thị Bình) has two registrations approved by the head of major: one for TS. Nguyễn Văn An without a processing time but submitted on 2025-09-03, one for PGS. Lê Minh Cường processed on 2025-09-02. Sending the notification to ThS. Trần Thị Bình fails",
+            input = IN_SEM +
+                    "request = {isLocked: true}",
+            returns = "TS. Nguyễn Văn An (newest registration by submission time) becomes the supervisor on the topic; no registration needs to be re-saved. The failed notification to the co-supervisor is ignored and the advisor list of the major Kỹ thuật phần mềm is still locked")
+    void UTC100_toggleLockAssignment_coSupervisorNotificationFails_stillLocked() {
+        stubAll();
+        given(authenticationService.getAccountInfo()).willReturn(Account.builder().id(7L).build());
+        ThesisTopic tp1 = topic(1L, s1, null);
+        tp1.setCoLecturer(binh);
+        stubTopics(tp1);
+        AdvisorRegistration rA = reg(1L, s1, an, RegistrationStatus.HOD_APPROVED);
+        rA.setSubmittedAt(T.plusDays(2));
+        AdvisorRegistration rB = reg(2L, s1, cuong, RegistrationStatus.HOD_APPROVED);
+        rB.setProcessedAt(T.plusDays(1));
+        given(advisorRegistrationRepository.findAllWithDetailsBySemesterId(10L)).willReturn(List.of(rA, rB));
+        given(majorRepository.findAllById(Set.of(1L))).willReturn(List.of(se));
+        stubFullName(an, "TS. Nguyễn Văn An");
+        given(advisorAssignmentMapping.mapAccountName(s1.getAccount())).willReturn("Phạm Văn Hùng");
+        doAnswer(inv -> {
+            if (inv.getArgument(1) == binh.getAccount()) {
+                throw new RuntimeException("mail down");
+            }
+            return null;
+        }).when(notificationService).pushNotification(anyString(), any(Account.class));
+
+        service.toggleLockAssignment(SEM, ToggleLockAssignmentRequest.builder().isLocked(true).build());
+
+        assertThat(tp1.getLecturer()).isSameAs(an);
+        assertThat(tp1.getAdvisorRegistration()).isSameAs(rA);
+        verify(advisorRegistrationRepository, never()).saveAll(any());
+        verify(notificationService).pushNotification(
+                "Danh sách phân công GVHD học kỳ Học kỳ 1 năm học 2025-2026 đã được chốt. Bạn được phân công đồng hướng dẫn 1 sinh viên: Phạm Văn Hùng (2251172001).",
+                binh.getAccount());
+        assertThat(savedLocks()).extracting(AdvisorAssignmentLock::getMajor).containsExactly(se);
+        assertThat(semester.getIsAdvisorAssignmentLocked()).isTrue();
+    }
+
+    // toggleLockAssignment(String semesterIdStr, ToggleLockAssignmentRequest request)
+    @Test
+    @UnitTestCase(id = "UTC101", method = "toggleLockAssignment", type = Type.NORMAL,
+            precondition = "The current user is an Admin (all majors). The advisor lists of the majors Kỹ thuật phần mềm and Hệ thống thông tin are both locked; student 2251172001 of Kỹ thuật phần mềm works on a project in the semester. " + PRE_PERIOD_ONLY,
+            input = IN_SEM +
+                    "request = {isLocked: false}",
+            returns = "All locks of the semester (Kỹ thuật phần mềm and Hệ thống thông tin) are removed and the semester is marked as not locked, without lock time or locker")
+    void UTC101_toggleLockAssignment_adminUnlock_removeAllLocks() {
+        stubSemester();
+        stubPeriodOk();
+        given(majorScopeResolver.current()).willReturn(MajorScope.allMajors());
+        given(authenticationService.getAccountInfo()).willReturn(Account.builder().id(7L).build());
+        stubTopics(topic(1L, s1, null));
+        AdvisorAssignmentLock seLock = lock(se, Account.builder().id(8L).build(), T);
+        AdvisorAssignmentLock otherLock = lock(other, Account.builder().id(9L).build(), T);
+        semester.setIsAdvisorAssignmentLocked(true);
+        semester.setAdvisorAssignmentLockedAt(T);
+        given(advisorAssignmentLockRepository.findAllWithDetailsBySemesterId(10L))
+                .willReturn(List.of(seLock, otherLock), List.of(seLock, otherLock), List.of());
+
+        service.toggleLockAssignment(SEM, ToggleLockAssignmentRequest.builder().isLocked(false).build());
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<Iterable> captor = ArgumentCaptor.forClass(Iterable.class);
+        verify(advisorAssignmentLockRepository).deleteAll(captor.capture());
+        assertThat(captor.getValue()).containsExactly(seLock, otherLock);
+        assertThat(semester.getIsAdvisorAssignmentLocked()).isFalse();
+        assertThat(semester.getAdvisorAssignmentLockedAt()).isNull();
+        assertThat(semester.getAdvisorAssignmentLockedBy()).isNull();
+        verify(semesterService).saveSemesterEntity(semester);
+    }
+
+    // assignStudent(AssignStudentRegistrationRequest request)
+    @Test
+    @UnitTestCase(id = "UTC102", method = "assignStudent", type = Type.NORMAL,
+            precondition = PRE_OPEN + ". TS. Nguyễn Văn An has a limit of 3 students. Student 2251172001 has no registration and a topic named \"Hệ thống bán vé trực tuyến\" without supervisor",
+            input = "request = {studentPublicId: null, studentPublicIds: [student 2251172001], teacherPublicId: TS. Nguyễn Văn An, semesterId: Học kỳ 1 năm học 2025-2026}",
+            returns = "A new registration assigned by the head of major to TS. Nguyễn Văn An is created with the topic name \"Hệ thống bán vé trực tuyến\" taken from the student's topic. No old registration is changed and the topic is not updated")
+    void UTC102_assignStudent_noRegistration_takeTopicNameFromTopic() {
+        stubAll();
+        UUID teacherId = UUID.randomUUID();
+        given(advisorService.ensureSemesterAdvisor(10L, teacherId)).willReturn(advisor(an, 3, ActiveStatus.ACTIVE));
+        ThesisTopic tp1 = topic(1L, s1, null);
+        tp1.setName("Hệ thống bán vé trực tuyến");
+        stubTopics(tp1);
+
+        service.assignStudent(AssignStudentRegistrationRequest.builder()
+                .studentPublicIds(List.of(s1.getPublicId())).teacherPublicId(teacherId).semesterId(SEM).build());
+
+        List<List<AdvisorRegistration>> batches = savedRegBatches(1);
+        assertThat(batches.get(0)).hasSize(1);
+        assertThat(batches.get(0).get(0).getTopicName()).isEqualTo("Hệ thống bán vé trực tuyến");
+        assertThat(batches.get(0).get(0).getStatus()).isEqualTo(RegistrationStatus.ASSIGNED_BY_HOD);
+        assertThat(batches.get(0).get(0).getLecturer()).isSameAs(an);
+        verify(thesisTopicService, never()).save(any());
+    }
+
+    // assignStudent(AssignStudentRegistrationRequest request)
+    @Test
+    @UnitTestCase(id = "UTC103", method = "assignStudent", type = Type.BOUNDARY,
+            precondition = "The semester Học kỳ 1 năm học 2025-2026 is returned without an internal identifier (not saved yet). TS. Nguyễn Văn An has a limit of 1 student. Student 2251172001 has a topic without supervisor and no registration",
+            input = "request = {studentPublicId: null, studentPublicIds: [student 2251172001], teacherPublicId: TS. Nguyễn Văn An, semesterId: Học kỳ 1 năm học 2025-2026}",
+            returns = "The deadline checks are skipped and the lecturer is counted as having 0 students, so 1 new registration assigned by the head of major to TS. Nguyễn Văn An is created")
+    void UTC103_assignStudent_semesterWithoutId_skipPeriodAndQuotaCount() {
+        semester.setId(null);
+        stubSemester();
+        stubScope();
+        UUID teacherId = UUID.randomUUID();
+        given(advisorService.ensureSemesterAdvisor(null, teacherId)).willReturn(advisor(an, 1, ActiveStatus.ACTIVE));
+        given(thesisTopicService.getTopicsInSemesterWithDetails(null)).willReturn(List.of(topic(1L, s1, null)));
+
+        service.assignStudent(AssignStudentRegistrationRequest.builder()
+                .studentPublicIds(List.of(s1.getPublicId())).teacherPublicId(teacherId).semesterId(SEM).build());
+
+        List<List<AdvisorRegistration>> batches = savedRegBatches(1);
+        assertThat(batches.get(0)).hasSize(1);
+        assertThat(batches.get(0).get(0).getLecturer()).isSameAs(an);
+        verifyNoInteractions(deadlineCheckService);
+        verify(advisorRegistrationRepository, never()).countAssignedByLecturer(any(), any(), any());
+    }
+
+    // assignStudent(AssignStudentRegistrationRequest request)
+    @Test
+    @UnitTestCase(id = "UTC104", method = "assignStudent", type = Type.NORMAL,
+            precondition = PRE_OPEN + ". TS. Nguyễn Văn An has a limit of 3 students. Student 2251172001 was assigned by the head of major to ThS. Trần Thị Bình and the topic already has ThS. Trần Thị Bình as supervisor; a rejected registration to PGS. Lê Minh Cường also exists",
+            input = "request = {studentPublicId: student 2251172001, studentPublicIds: null, teacherPublicId: TS. Nguyễn Văn An, semesterId: Học kỳ 1 năm học 2025-2026}",
+            returns = "The registration assigned to ThS. Trần Thị Bình becomes rejected by the head of major; the rejected registration is not changed. A new registration assigned by the head of major to TS. Nguyễn Văn An is created and the topic now has TS. Nguyễn Văn An as supervisor")
+    void UTC104_assignStudent_reassignFromAssignedByHod_rejectOldAndUpdateTopic() {
+        stubAll();
+        UUID teacherId = UUID.randomUUID();
+        given(advisorService.ensureSemesterAdvisor(10L, teacherId)).willReturn(advisor(an, 3, ActiveStatus.ACTIVE));
+        ThesisTopic tp1 = topic(1L, s1, binh);
+        stubTopics(tp1);
+        AdvisorRegistration old = reg(5L, s1, binh, RegistrationStatus.ASSIGNED_BY_HOD);
+        AdvisorRegistration rejected = reg(4L, s1, cuong, RegistrationStatus.REJECTED);
+        given(advisorRegistrationRepository.findAllBySemesterIdAndStudentId(10L, 501L)).willReturn(List.of(rejected, old));
+
+        service.assignStudent(AssignStudentRegistrationRequest.builder()
+                .studentPublicId(s1.getPublicId()).teacherPublicId(teacherId).semesterId(SEM).build());
+
+        assertThat(old.getStatus()).isEqualTo(RegistrationStatus.HOD_REJECTED);
+        assertThat(rejected.getStatus()).isEqualTo(RegistrationStatus.REJECTED);
+        List<List<AdvisorRegistration>> batches = savedRegBatches(2);
+        assertThat(batches.get(0)).containsExactly(old);
+        AdvisorRegistration created = batches.get(1).get(0);
+        assertThat(created.getLecturer()).isSameAs(an);
+        assertThat(tp1.getLecturer()).isSameAs(an);
+        verify(thesisTopicService).save(tp1);
     }
 }

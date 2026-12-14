@@ -15,7 +15,7 @@ import { toast } from '@/shared/components/feedback/toast.store'
 import { semesterService } from '@/shared/services/semester.service'
 import type { ApiResponse } from '@/shared/types'
 import type { SemesterResponse } from '@/shared/types/semester.types'
-import { formatDate } from '@/shared/utils'
+import { formatDate, formatStudentDocumentDownloadName } from '@/shared/utils'
 import {
   downloadProgressFile,
   formatProgressDeadlineForSupervisor,
@@ -265,7 +265,7 @@ export function useGuidingEvaluation(semesterId?: string, enabled = true) {
     if (!item.progressFileUrl) return
     void downloadProgressFile(
       item.progressFileUrl,
-      item.fileName || `phieu-tien-do-${item.mssv}.pdf`,
+      formatStudentDocumentDownloadName(item.name, 'tracking', item.progressFileUrl),
     )
   }
 
@@ -273,7 +273,7 @@ export function useGuidingEvaluation(semesterId?: string, enabled = true) {
     if (!item.finalReportFile) return
     void downloadProgressFile(
       item.finalReportFile,
-      item.finalReportFileName || `bao-cao-final-${item.mssv}.pdf`,
+      formatStudentDocumentDownloadName(item.name, 'report', item.finalReportFile),
     )
   }
 

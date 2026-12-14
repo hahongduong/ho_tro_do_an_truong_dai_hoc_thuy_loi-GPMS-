@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react'
+import { BookOpen, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react'
 import { studentNavItems } from './studentNav.config'
 
 interface StudentSidebarProps {
@@ -150,6 +150,26 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
             </NavLink>
           )
         })}
+
+        {/* Hướng dẫn sử dụng: tải tài liệu hướng dẫn dành cho sinh viên */}
+        <a
+          href="/HuongDanSuDungHeThong_SinhVien.docx"
+          download="HuongDanSuDungHeThong_SinhVien.docx"
+          onClick={() => onMobileClose?.()}
+          title={collapsed ? 'Hướng dẫn sử dụng' : undefined}
+          className={`nav-item group relative w-full h-10 rounded-lg flex items-center transition-all duration-150 select-none text-blue-100 hover:text-white hover:bg-white/10 font-medium ${
+            collapsed ? 'w-11 h-11 mx-auto justify-center p-0' : 'px-3 gap-3 justify-start'
+          }`}
+        >
+          <span className="w-[18px] h-[18px] flex items-center justify-center shrink-0 text-white">
+            <BookOpen size={18} />
+          </span>
+          {!collapsed && (
+            <span className="truncate flex-1 text-left text-[13px] leading-5 font-medium">
+              Hướng dẫn sử dụng
+            </span>
+          )}
+        </a>
       </nav>
 
       {/* ========================================================

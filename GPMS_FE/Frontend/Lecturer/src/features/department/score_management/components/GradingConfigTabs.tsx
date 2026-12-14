@@ -13,7 +13,7 @@ export function GradingConfigTabs({ value, onChange }: GradingConfigTabsProps) {
     <div
       role="tablist"
       aria-label="Loại phiếu chấm"
-      className="flex h-10 flex-1 items-stretch gap-1 rounded-xl border border-slate-300/70 bg-[#E2E8F0] p-1 text-[13px]"
+      className="flex h-10 flex-1 items-stretch gap-1.5 rounded-xl border border-slate-200/90 bg-slate-100 p-1 text-[13px]"
     >
       {RUBRIC_ROLE_TABS.map((tab) => {
         const active = tab.role === value
@@ -26,7 +26,9 @@ export function GradingConfigTabs({ value, onChange }: GradingConfigTabsProps) {
             onClick={() => onChange(tab.role)}
             className={cn(
               'flex-1 cursor-pointer rounded-lg px-4 transition-all',
-              active ? 'bg-white font-bold text-[#1565C0] shadow-xs' : 'font-medium text-slate-600 hover:text-slate-900',
+              active
+                ? 'bg-white font-bold text-[#1565C0] shadow-xs ring-1 ring-blue-200/80'
+                : 'bg-slate-200/85 font-medium text-slate-600 hover:bg-slate-300/75 hover:text-slate-900',
             )}
           >
             {tab.label}

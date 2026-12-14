@@ -304,4 +304,136 @@ describe('OutlineReviewPage Integration', () => {
 
     fetchSpy.mockRestore()
   })
+
+  it('modal Yêu cầu chỉnh sửa đề cương bỏ nút Không đạt, bỏ hướng dẫn thời gian nhận bài và thiết kế giống modal phê duyệt', async () => {
+    const user = userEvent.setup()
+    const reviewerOutline = {
+      ...MOCK_OUTLINES[0],
+      canReview: true,
+    }
+    const baseHandler = handler
+    handler = (config) => {
+      const url = sentUrl(config)
+      if (url.startsWith('/api/v1/deadlines')) {
+        return {
+          data: {
+            code: 1000,
+            data: {
+              giaoNhanDeadlines: [
+                {
+                  code: 'SV_CHINH_SUA_NOP_LAI_DE_CUONG',
+                  name: 'Hạn nộp & duyệt đề cương',
+                  startDate: '2026-11-01T00:00:00',
+                  endDate: '2099-12-31T23:59:59',
+                  status: 'IN_PROGRESS',
+                },
+              ],
+            },
+          },
+        }
+      }
+      if (url.startsWith('/outline/review-list')) {
+        return { data: { code: 1000, data: [reviewerOutline] } }
+      }
+      if (url.startsWith('/outline/out-1/review') && config.method?.toLowerCase() === 'put') {
+        return { data: { code: 1000, data: null } }
+      }
+      return baseHandler(config)
+    }
+
+    renderPage()
+
+    const reviewerTab = await screen.findByRole('button', {
+      name: /Sinh viên phân công nhận xét/i,
+    })
+    await user.click(reviewerTab)
+
+    const requestEditBtn = await screen.findByRole('button', { name: 'Yêu cầu sửa' })
+    await user.click(requestEditBtn)
+
+    const modal = document.getElementById('rejectModal')
+    expect(modal).toBeInTheDocument()
+
+    expect(
+      within(modal!).getByRole('heading', { name: 'Yêu cầu chỉnh sửa đề cương' }),
+    ).toBeInTheDocument()
+    expect(
+      within(modal!).getByText('Bạn đang thực hiện yêu cầu chỉnh sửa đề cương của sinh viên:'),
+    ).toBeInTheDocument()
+    expect(within(modal!).getByText('Nguyễn Văn An')).toBeInTheDocument()
+    expect(within(modal!).getByText('Hệ thống Quản lý Đề tài TLU')).toBeInTheDocument()
+
+    // Đã bỏ nút/lựa chọn Không đạt và dòng hướng dẫn trong thời gian nhận bài
+    expect(within(modal!).queryByText('Không đạt')).not.toBeInTheDocument()
+    expect(within(modal!).queryByText(/Trong thời gian nhận bài/i)).not.toBeInTheDocument()
+    expect(within(modal!).queryByText(/Sau khi gửi yêu cầu/i)).not.toBeInTheDocument()
+    expect(within(modal!).queryByRole('radio')).not.toBeInTheDocument()
+
+    await user.type(
+      within(modal!).getByLabelText(/Ý kiến nhận xét & Yêu cầu sửa đổi/i),
+      'Cần làm rõ phần phương pháp nghiên cứu.',
+    )
+    await user.click(within(modal!).getByRole('button', { name: 'Gửi yêu cầu sửa' }))
+
+    await waitFor(() => {
+      const reviewReq = requests.find(
+        (r) =>
+          r.method?.toLowerCase() === 'put' &&
+          sentUrl(r).includes('/outline/out-1/review'),
+      )
+      expect(reviewReq).toBeDefined()
+      expect(JSON.parse(reviewReq!.data as string)).toEqual({
+        decision: 'REQUEST_CHANGES',
+        feedback: 'Cần làm rõ phần phương pháp nghiên cứu.',
+      })
+    })
+  })
+
+  it('modal Xác nhận phê duyệt đề cương không hiển thị dòng chú thích trạng thái bên dưới', async () => {
+    const user = userEvent.setup()
+    const reviewerOutline = {
+      ...MOCK_OUTLINES[0],
+      canReview: true,
+    }
+    const baseHandler = handler
+    handler = (config) => {
+      const url = sentUrl(config)
+      if (url.startsWith('/api/v1/deadlines')) {
+        return {
+          data: {
+            code: 1000,
+            data: {
+              giaoNhanDeadlines: [
+                {
+                  code: 'SV_CHINH_SUA_NOP_LAI_DE_CUONG',
+                  name: 'Hạn nộp & duyệt đề cương',
+                  startDate: '2026-11-01T00:00:00',
+                  endDate: '2099-12-31T23:59:59',
+                  status: 'IN_PROGRESS',
+                },
+              ],
+            },
+          },
+        }
+      }
+      if (url.startsWith('/outline/review-list')) {
+        return { data: { code: 1000, data: [reviewerOutline] } }
+      }
+      return baseHandler(config)
+    }
+
+    renderPage()
+
+    const reviewerTab = await screen.findByRole('button', {
+      name: /Sinh viên phân công nhận xét/i,
+    })
+    await user.click(reviewerTab)
+
+    const approveBtn = await screen.findByRole('button', { name: 'Duyệt' })
+    await user.click(approveBtn)
+
+    const modal = document.getElementById('approveModal')
+    expect(modal).toBeInTheDocument()
+    expect(within(modal!).queryByText(/Sau khi duyệt/i)).not.toBeInTheDocument()
+  })
 })

@@ -16,7 +16,8 @@ Tài liệu này mô tả **những gì đã code** và các quyết định ngh
 | 5 | `councilScore` / `finalScore` | `councilScore = round1(TB điểm HĐ đã nộp, 3 - 5)`; `finalScore = round1(TB mọi điểm cá nhân: GVHD (TB nếu có 2) + 2 GVPB + 3 - 5 HĐ)`, **luôn tính** khi đủ phiếu. **ĐẠT** khi `councilScore >= 5.5` **và** `finalScore >= 5.5`, ngược lại KHÔNG ĐẠT (vẫn lưu `finalScore`) |
 | 6 | `examinerScore` | Không bị Bước 14 ghi đè |
 | 7 | Xử lý điểm lệch | Bảng điểm hiện cảnh báo (`deviated`, `hasDeviation`). Chủ tịch / Thư ký có **bảng thử điểm** (`POST /defense-assignment/{id}/defense-score/trial`, chỉ tính, không lưu). Người chấm (HĐ, GVHD, GVPB) **tự sửa và nộp lại phiếu của mình** tới khi Chủ tịch bấm Hoàn tất bảo vệ. Không chặn Hoàn tất (bỏ `DEFENSE_SCORE_GROUP_ALL_INVALID`) |
-| 8 | Sửa phiếu `COUNCIL` | Được sửa / nộp lại (kể cả đã `SUBMITTED`) khi còn trong mốc `TO_CHUC_HOI_DONG_BAO_VE` và bảo vệ chưa `COMPLETED`; mỗi lần lưu chạy lại Pha 1b |
+| 8 | Chấm / sửa phiếu `COUNCIL` (cập nhật 30/11/2026) | Mở **theo ca**: từ giờ bắt đầu ca (`defense_session`) chứa sinh viên, mọi sinh viên cùng ca mở cùng lúc (SV phải `SCHEDULED` và thuộc 1 ca; chưa thuộc ca → `DEFENSE_SLOT_NOT_SCHEDULED` 3144; ca chưa bắt đầu → `DEFENSE_GRADING_NOT_STARTED` 3215) **tới khi Chủ tịch / Thư ký Hoàn tất** (`COMPLETED`). Không phụ thuộc mốc `TO_CHUC_HOI_DONG_BAO_VE`. Được sửa / nộp lại (kể cả đã `SUBMITTED`) trong khoảng đó; mỗi lần lưu chạy lại Pha 1b |
+| 8a | Rubric theo loại phiếu | Phiếu hướng dẫn dùng rubric hướng dẫn (`semester.advisorTemplate`), phiếu phản biện dùng rubric phản biện (`semester.examinerTemplate`), phiếu Hội đồng dùng rubric bảo vệ (`semester.councilTemplate`) |
 | 8b | Sửa phiếu `EXAMINER` / `ADVISOR` trong buổi bảo vệ | GVPB: khi SV đã xếp ca (`SCHEDULED`), trong mốc `TO_CHUC_HOI_DONG_BAO_VE`, chưa Hoàn tất → chỉ sửa điểm / nhận xét và **nộp lại** (không lưu nháp, không đổi quyết định / câu hỏi / file; sai → `EXAMINER_DEFENSE_EDIT_INVALID` 3180); cập nhật `examinerScore` rồi tính lại Pha 1b. GVHD: luồng `/report/advisor-evaluation` mở thêm trong mốc `TO_CHUC_HOI_DONG_BAO_VE`; luồng `/advisor-grade` khóa sau `endDate` mốc này |
 | 9 | Không đạt khi bảo vệ (`councilScore < 5.5` hoặc `finalScore < 5.5`) | `thesisTopic.status = DISQUALIFIED`, giữ `STAGE_5_REVIEW_PASSED`, `disqualificationReason = "Điểm trung bình Hội đồng dưới trung bình"` |
 | 10 | Điểm GVHD | **Thêm API cho GVHD chấm phiếu `ADVISOR`** (trước đây chưa có). GVHD chính **và GV đồng hướng dẫn** (mỗi người 1 phiếu), trong mốc `NOP_BAO_CAO_VA_PHIEU_THEO_DOI` (cùng hạn Phiếu theo dõi tiến độ) |
@@ -38,7 +39,7 @@ flowchart TD
     end
 
     subgraph P1["Pha 1 + 1b – Thành viên HĐ chấm phiếu COUNCIL"]
-        B1["GRADE_COUNCIL + HĐ PUBLISHED + STAGE_5 + SCHEDULED/READY + trong mốc TO_CHUC_HOI_DONG_BAO_VE"] --> B2["EvaluationSheetService.saveSheet(COUNCIL)"]
+        B1["GRADE_COUNCIL + HĐ PUBLISHED + STAGE_5 + SCHEDULED + thuộc 1 ca + ca đã bắt đầu + chưa COMPLETED"] --> B2["EvaluationSheetService.saveSheet(COUNCIL)"]
         B2 --> B3["DefenseScoreSnapshotService.recalculate"]
         B3 --> B4["DefenseScoreCalculator: HĐ → PB → HD"]
         B4 --> B5["Lưu validForFinal / deviation từng phiếu + councilScore / finalScore"]

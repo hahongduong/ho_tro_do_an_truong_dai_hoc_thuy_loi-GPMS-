@@ -40,6 +40,8 @@ export const API_ENDPOINTS = {
     // GET: danh sách (Page) · POST: thêm thủ công
     base: '/teacher',
     all: '/teacher/all',
+    // GET: xuất Excel danh sách giảng viên theo bộ lọc (cùng tham số với /teacher/all)
+    export: '/teacher/export',
     detail: (publicId: string) => `/teacher/${publicId}`,
     import: '/teacher/import',
     activate: (publicId: string) => `/teacher/${publicId}/activate`,
@@ -106,6 +108,9 @@ export const API_ENDPOINTS = {
     supervisorList: '/report/supervisor-list',
     detail: (publicId: string) => `/report/${publicId}`,
     review: (publicId: string) => `/report/${publicId}/review`,
+    // Đọc trước file kiểm tra trùng lặp để đối chiếu MSSV (không lưu dữ liệu)
+    plagiarismPrecheck: (publicId: string) =>
+      `/report/${publicId}/plagiarism-precheck`,
     submitProgressReport: '/report/progress-report',
     deadlines: '/api/v1/deadlines',
   },
@@ -193,8 +198,6 @@ export const API_ENDPOINTS = {
     base: '/defense-council',
     // POST: tạo hàng loạt hội đồng bảo vệ
     batch: '/defense-council/batch',
-    // PATCH: sửa ngày bảo vệ chung cho mọi hội đồng của ngành trong học kỳ
-    defenseDate: '/defense-council/defense-date',
     // GET: danh sách mốc thời hạn (dùng đọc mốc THANH_LAP_HOI_DONG)
     deadlines: '/api/v1/deadlines',
     // PATCH / DELETE: cập nhật hoặc xóa hội đồng (phòng, thời gian bảo vệ)
@@ -221,11 +224,13 @@ export const API_ENDPOINTS = {
     // PUT: lưu phân công GVPB cho nhiều sinh viên của Hội đồng trong 1 lần
     batchAssignExaminers: (councilPublicId: string) => `/defense-council/${councilPublicId}/examiner`,
     myAssignments: '/examiner-assignment/my',
+    myCouncilAssignments: (councilPublicId: string) =>
+      `/defense-council/${councilPublicId}/examiner-assignment/my`,
     schedule: (id: string) => `/examiner-assignment/${id}/schedule`,
+    commonSchedule: (councilPublicId: string) => `/defense-council/${councilPublicId}/examiner-schedule`,
     evaluation: (id: string) => `/examiner-assignment/${id}/evaluation`,
     // GET: tải phiếu chấm tóm tắt Rubric (.docx) của GVPB
     evaluationExport: (id: string) => `/examiner-assignment/${id}/evaluation/export`,
-    decision: (id: string) => `/examiner-assignment/${id}/decision`,
     reviewFile: (id: string) => `/examiner-assignment/${id}/review-file`,
   },
   // Bước 13: Lịch bảo vệ Hội đồng (Chủ tịch / Thư ký xếp ca)
@@ -237,7 +242,9 @@ export const API_ENDPOINTS = {
     unscheduleSlot: (defenseAssignmentPublicId: string) =>
       `/defense-assignment/${defenseAssignmentPublicId}/defense-slot`,
     // POST: tạo ca bảo vệ (tên tùy chỉnh) cho Hội đồng
-    createSession: (councilPublicId: string) => `/defense-council/${councilPublicId}/defense-session`,
+    updateSession: (councilPublicId: string, sessionPublicId: string) =>
+      `/defense-council/${councilPublicId}/defense-session/${sessionPublicId}`,
+    autoSessions: (councilPublicId: string) => `/defense-council/${councilPublicId}/defense-session/auto`,
     // DELETE: xóa ca bảo vệ (sinh viên trong ca về Chưa xếp ca)
     deleteSession: (sessionPublicId: string) => `/defense-session/${sessionPublicId}`,
   },
@@ -254,6 +261,8 @@ export const API_ENDPOINTS = {
       `/defense-score/${defenseAssignmentPublicId}`,
     trialScore: (defenseAssignmentPublicId: string) =>
       `/defense-assignment/${defenseAssignmentPublicId}/defense-score/trial`,
+    graderSheet: (defenseAssignmentPublicId: string) =>
+      `/defense-assignment/${defenseAssignmentPublicId}/defense-score/sheet`,
     councilScoreBoards: (councilPublicId: string) =>
       `/defense-council/${councilPublicId}/defense-score`,
     minutes: (defenseAssignmentPublicId: string) =>
@@ -264,6 +273,8 @@ export const API_ENDPOINTS = {
       `/defense-assignment/${defenseAssignmentPublicId}/defense-minutes/reopen`,
     completion: (defenseAssignmentPublicId: string) =>
       `/defense-assignment/${defenseAssignmentPublicId}/completion`,
+    // PATCH: Chủ tịch / Thư ký chốt ca bảo vệ (khóa chấm điểm của cả ca)
+    finalizeSession: (sessionPublicId: string) => `/defense-session/${sessionPublicId}/finalize`,
     revisionDetail: (revisionPublicId: string) => `/defense-revision/${revisionPublicId}`,
     revisionReview: (revisionPublicId: string) => `/defense-revision/${revisionPublicId}/review`,
   },
@@ -272,5 +283,14 @@ export const API_ENDPOINTS = {
     my: '/report/advisor-evaluation/my',
     detail: (topicPublicId: string) => `/report/advisor-evaluation/${topicPublicId}`,
     progressReport: '/report/progress-report',
+  },
+  // Thống kê giờ đồ án của giáo viên (HĐA, hội đồng, phản biện)
+  workloadStatistic: {
+    // GET: Trưởng bộ môn / Admin xem cả khoa hoặc theo ngành sinh viên (?semesterId=&majorId=)
+    base: '/statistic/workload',
+    // GET: tải file Excel (sheet Cả khoa + mỗi ngành một sheet)
+    export: '/statistic/workload/export',
+    // GET: giáo viên xem giờ của chính mình (?semesterId=)
+    me: '/statistic/workload/me',
   },
 } as const

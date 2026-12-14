@@ -28,7 +28,7 @@ describe('Shared Utilities', () => {
     expect(checkScoreOutlier(outlierScores).hasOutlier).toBe(true)
     expect(checkScoreOutlier(outlierScores).diff).toBe(3.0)
   })
-
+ 
   it('formatStudentSubmittedFileName strips Vietnamese diacritics without extension', () => {
     expect(formatStudentSubmittedFileName('Phạm Thái An')).toBe('Pham Thai An')
     expect(formatStudentSubmittedFileName('Đặng Thị Bích Ngọc')).toBe('Dang Thi Bich Ngoc')

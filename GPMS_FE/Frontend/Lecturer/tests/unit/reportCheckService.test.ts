@@ -278,6 +278,28 @@ describe('reportCheckService & helpers', () => {
     expect(
       resolvePlagiarismReviewError(
         4000,
+        'Số liệu không khớp! Tỷ lệ trùng lặp bạn nhập (8.4%) khác với kết quả ghi nhận trong file báo cáo PDF (12.5%). Vui lòng kiểm tra lại tỷ lệ % đã gõ!',
+      ),
+    ).toMatchObject({
+      field: 'plagiarismRate',
+      message:
+        'Số liệu không khớp! Tỷ lệ trùng lặp bạn nhập (8.4%) khác với kết quả ghi nhận trong file báo cáo PDF (12.5%). Vui lòng kiểm tra lại tỷ lệ % đã gõ!',
+      isStudentMismatch: false,
+    })
+    expect(
+      resolvePlagiarismReviewError(
+        4000,
+        'Tỷ lệ trùng lặp trong file báo cáo PDF (42%) vượt quá ngưỡng cho phép (tối đa 35%). Đồ án không đủ điều kiện duyệt!',
+      ),
+    ).toMatchObject({
+      field: 'plagiarismRate',
+      message:
+        'Tỷ lệ trùng lặp trong file báo cáo PDF (42%) vượt quá ngưỡng cho phép (tối đa 35%). Đồ án không đủ điều kiện duyệt!',
+      isStudentMismatch: false,
+    })
+    expect(
+      resolvePlagiarismReviewError(
+        4000,
         'Số liệu không khớp! Tỷ lệ trùng lặp bạn nhập khác với kết quả trong file báo cáo PDF. Vui lòng kiểm tra lại tài liệu!',
       ),
     ).toMatchObject({

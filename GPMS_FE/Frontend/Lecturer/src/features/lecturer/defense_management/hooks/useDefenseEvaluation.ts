@@ -15,6 +15,7 @@ import type {
   DefenseMinutesRequest,
   DefenseRevisionReviewRequest,
   DefenseScoreBoard,
+  DefenseScoreGroup,
   DefenseScoreTrialRequest,
 } from '../types'
 
@@ -136,6 +137,21 @@ export function useReopenDefenseMinutes(defenseAssignmentPublicId: string) {
   return useMutation({
     mutationFn: () => defenseEvaluationService.reopenMinutes(defenseAssignmentPublicId),
     onSuccess: () => void invalidate(),
+  })
+}
+
+// Chủ tịch / Thư ký chốt ca: phiếu chấm Hội đồng của sinh viên trong ca bị khóa
+export function useFinalizeDefenseSession() {
+  const invalidate = useInvalidateDefenseEvaluation()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (sessionPublicId: string) => defenseEvaluationService.finalizeSession(sessionPublicId),
+    onSuccess: () => {
+      toast.success('Đã chốt ca bảo vệ')
+      void invalidate()
+      // Lịch bảo vệ cũng hiển thị trạng thái chốt của ca
+      void queryClient.invalidateQueries({ queryKey: ['lecturer', 'defense-schedule'] })
+    },
   })
 }
 
@@ -265,5 +281,44 @@ export function useDefenseScoreTrial(defenseAssignmentPublicId: string) {
   return useMutation({
     mutationFn: (data: DefenseScoreTrialRequest) =>
       defenseEvaluationService.trialScore(defenseAssignmentPublicId, data),
+  })
+}
+
+/**
+ * Phiếu của 1 người chấm cho popup xem thử; không giữ cache để mỗi lần mở lấy dữ liệu mới.
+ * boardVersion nằm trong key: bảng điểm trực tiếp đổi (người chấm nộp lại) thì tải lại phiếu ngay.
+ */
+export function useDefenseGraderSheet(
+  target: {
+    defenseAssignmentPublicId: string
+    group: DefenseScoreGroup
+    graderPublicId: string
+  },
+  boardVersion: number,
+) {
+  const { defenseAssignmentPublicId, group, graderPublicId } = target
+  return useQuery({
+    queryKey: [
+      'lecturer', 'defense-grader-sheet', defenseAssignmentPublicId, group, graderPublicId, boardVersion,
+    ],
+    queryFn: () =>
+      defenseEvaluationService.getGraderSheet(defenseAssignmentPublicId, group, graderPublicId),
+    // Giữ phiếu đang xem trong lúc tải phiên bản mới
+    placeholderData: (previous) => previous,
+    gcTime: 0,
+  })
+}
+
+/** Tính thử theo bộ điểm đang nhập (API chỉ tính, không lưu); requestKey là JSON của bộ điểm, '' = chưa tính */
+export function useDefenseScoreTrialPreview(defenseAssignmentPublicId: string, requestKey: string) {
+  return useQuery({
+    queryKey: ['lecturer', 'defense-score-trial', defenseAssignmentPublicId, requestKey],
+    queryFn: () =>
+      defenseEvaluationService.trialScore(
+        defenseAssignmentPublicId,
+        JSON.parse(requestKey) as DefenseScoreTrialRequest,
+      ),
+    enabled: requestKey !== '',
+    gcTime: 0,
   })
 }

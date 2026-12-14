@@ -32,7 +32,7 @@ export const ADVISOR_GRADE_STATUS_META: Record<
 export const ADVISOR_GRADE_READONLY_LABELS: Record<AdvisorGradeReadonlyReason, string> = {
   TOPIC_DISQUALIFIED: 'Đề tài bị đình chỉ.',
   TOPIC_CANCELLED: 'Đề tài đã hủy.',
-  TOPIC_NOT_READY: 'Đề tài chưa được duyệt báo cáo hoặc đã bảo vệ xong.',
+  TOPIC_NOT_READY: 'Sinh viên chưa nộp báo cáo final hoặc đề tài đã bảo vệ xong.',
   GRADING_LOCKED: 'Đã qua thời gian tổ chức hội đồng bảo vệ, không thể chấm hoặc sửa điểm.',
   TEMPLATE_NOT_ASSIGNED: 'Học kỳ chưa có rubric chấm hướng dẫn.',
 }
@@ -90,12 +90,16 @@ export function getAdvisorGradeActionLabel(topic: AdvisorGradeTopic): AdvisorGra
 /** 0–10, tối đa 1 chữ số thập phân. Chấp nhận dấu phẩy ("8,5") */
 const SCORE_PATTERN = /^\d{1,2}(\.\d)?$/
 
+export const SCORE_LETTER_ERROR = 'Điểm không được nhập chữ cái'
+
 export type ParsedScoreInput = { ok: true; value: number | null } | { ok: false; error: string }
 
 /** Đọc chuỗi trong ô điểm. Ô trống → `null` (chưa chấm), KHÔNG coi là 0 */
 export function parseScoreInput(raw: string | null | undefined): ParsedScoreInput {
   const text = (raw ?? '').trim().replace(',', '.')
   if (text === '') return { ok: true, value: null }
+  // Có chữ cái (kể cả tiếng Việt có dấu) → báo lỗi riêng, rõ hơn lỗi định dạng chung
+  if (/\p{L}/u.test(text)) return { ok: false, error: SCORE_LETTER_ERROR }
   if (!SCORE_PATTERN.test(text)) {
     return { ok: false, error: 'Điểm phải là số từ 0 đến 10, tối đa 1 chữ số thập phân' }
   }
@@ -158,6 +162,18 @@ function toContributionUnits(score: number, weight: number): number {
 /** Làm tròn 1 chữ số thập phân kiểu HALF_UP từ số đơn vị 1e-5 (luôn ≥ 0) */
 function roundUnitsHalfUp(units: number): number {
   return Math.floor((units + CONTRIBUTION_SCALE / 20) / (CONTRIBUTION_SCALE / 10)) / 10
+}
+
+/** Ngưỡng đạt mặc định khi BE chưa trả `passScore` (ScoreConstants.PASS_SCORE) */
+export const ADVISOR_PASS_SCORE = 5.5
+
+/** Điểm hướng dẫn dưới ngưỡng đạt → SV trượt, không được phản biện. `null` (chưa có điểm) không tính là dưới ngưỡng */
+export function isBelowAdvisorPassScore(
+  score: number | null | undefined,
+  passScore: number | null | undefined = ADVISOR_PASS_SCORE,
+): boolean {
+  if (score === null || score === undefined) return false
+  return score < (passScore ?? ADVISOR_PASS_SCORE)
 }
 
 export function computeAdvisorGradePreview(

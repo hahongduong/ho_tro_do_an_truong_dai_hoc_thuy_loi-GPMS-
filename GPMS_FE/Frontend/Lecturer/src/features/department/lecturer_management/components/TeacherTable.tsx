@@ -8,6 +8,7 @@ import {
   TableCell,
   TableHead,
   TableHeader,
+  TablePagination,
   TableRow,
 } from '@/shared/components/ui'
 import { cn } from '@/shared/utils/cn'
@@ -58,8 +59,6 @@ export function TeacherTable({
 }: TeacherTableProps) {
   const content = data?.content ?? []
   const pageNumber = data?.page?.number ?? (data as unknown as { number?: number })?.number ?? 0
-  const totalElements = data?.page?.totalElements ?? (data as unknown as { totalElements?: number })?.totalElements ?? 0
-  const totalPages = data?.page?.totalPages ?? (data as unknown as { totalPages?: number })?.totalPages ?? 0
 
   const assignableContent = content.filter((t) => !t.isAssigned)
 
@@ -91,7 +90,7 @@ export function TeacherTable({
           </TableCell>
           <TableCell>
             <div className="flex items-center gap-3">
-              <Skeleton className="h-9 w-9 rounded-full shrink-0" />
+              <Skeleton className="h-8 w-8 rounded-full shrink-0" />
               <div className="space-y-1.5 flex-1">
                 <Skeleton className="h-4 w-40" />
                 <Skeleton className="h-3 w-48" />
@@ -219,7 +218,7 @@ export function TeacherTable({
             <div className="flex items-center gap-3">
               <div
                 className={cn(
-                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white shadow-2xs',
+                  'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white shadow-2xs',
                   avatarColor,
                 )}
               >
@@ -287,11 +286,11 @@ export function TeacherTable({
                 variant="ghost"
                 size="sm"
                 onClick={() => onRowClick(teacher)}
-                className="h-8 w-8 p-0 text-slate-500 hover:text-blue-600 hover:bg-blue-50"
+                className="h-7 w-7 rounded-lg p-0 text-slate-500 hover:text-blue-600 hover:bg-blue-50 [&_svg]:size-3.5"
                 title="Xem chi tiết"
                 aria-label="Xem chi tiết"
               >
-                <Eye className="h-4 w-4" />
+                <Eye className="h-3.5 w-3.5" />
               </Button>
               {onEdit && (
                 <Button
@@ -299,11 +298,11 @@ export function TeacherTable({
                   variant="ghost"
                   size="sm"
                   onClick={() => onEdit(teacher)}
-                  className="h-8 w-8 p-0 text-slate-500 hover:text-amber-600 hover:bg-amber-50"
+                  className="h-7 w-7 rounded-lg p-0 text-slate-500 hover:text-amber-600 hover:bg-amber-50 [&_svg]:size-3.5"
                   title="Sửa giảng viên"
                   aria-label="Sửa giảng viên"
                 >
-                  <Pencil className="h-4 w-4" />
+                  <Pencil className="h-3.5 w-3.5" />
                 </Button>
               )}
               {onDelete && (
@@ -314,9 +313,9 @@ export function TeacherTable({
                   disabled={teacher.isAssigned || teacher.assignmentStatus === 'Đã phân công'}
                   onClick={() => onDelete(teacher)}
                   className={cn(
-                    'h-8 w-8 p-0 transition-colors',
+                    'h-7 w-7 rounded-lg p-0 transition-colors [&_svg]:size-3.5',
                     (teacher.isAssigned || teacher.assignmentStatus === 'Đã phân công')
-                      ? 'text-slate-300 opacity-20 cursor-not-allowed hover:bg-transparent hover:text-slate-300 pointer-events-none'
+                      ? 'text-slate-300 opacity-35 cursor-not-allowed hover:bg-transparent hover:text-slate-300'
                       : 'text-slate-500 hover:text-rose-600 hover:bg-rose-50',
                   )}
                   title={
@@ -330,7 +329,7 @@ export function TeacherTable({
                       : 'Xóa giảng viên'
                   }
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-3.5 w-3.5" />
                 </Button>
               )}
             </div>
@@ -341,139 +340,64 @@ export function TeacherTable({
   }
 
   return (
-    <div className="space-y-3">
-      <div className="rounded-xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
-        <Table>
-          <TableHeader className="bg-slate-50/80 border-b border-slate-200">
-            <TableRow>
-              <TableHead className="w-10 text-center">
-                <input
-                  type="checkbox"
-                  checked={allSelected}
-                  ref={(input) => {
-                    if (input) input.indeterminate = someSelected
-                  }}
-                  onChange={(e) => onSelectAll(e.target.checked)}
-                  aria-label="Chọn tất cả giảng viên trên trang"
-                  className="h-4 w-4 rounded border-slate-300 text-[#1565C0] focus:ring-[#1565C0] cursor-pointer"
-                />
-              </TableHead>
-              <TableHead className="w-12 text-center text-xs font-bold uppercase tracking-wider text-slate-600">
-                STT
-              </TableHead>
-              <TableHead
-                className="w-20 text-center text-xs font-bold uppercase tracking-wider text-slate-600"
-                aria-label="Học hàm / Học vị"
-                title="Học hàm / Học vị"
+    <div className="rounded-xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
+      <Table>
+        <TableHeader className="bg-slate-100 border-b border-slate-200">
+          <TableRow>
+            <TableHead className="w-10 text-center">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                ref={(input) => {
+                  if (input) input.indeterminate = someSelected
+                }}
+                onChange={(e) => onSelectAll(e.target.checked)}
+                aria-label="Chọn tất cả giảng viên trên trang"
+                className="h-4 w-4 rounded border-slate-300 text-[#1565C0] focus:ring-[#1565C0] cursor-pointer"
               />
-              <TableHead className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                Họ và tên
-              </TableHead>
-              <TableHead className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                Đơn vị / Bộ môn
-              </TableHead>
-              <TableHead className="text-right text-xs font-bold uppercase tracking-wider text-slate-600">
-                Vai trò GVHD
-              </TableHead>
-              <TableHead className="text-center text-xs font-bold uppercase tracking-wider text-slate-600 w-28">
-                Thao tác
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody
-            className={cn(
-              'divide-y divide-slate-100',
-              isPlaceholderData && 'opacity-60 transition-opacity',
-            )}
-          >
-            {renderBody()}
-          </TableBody>
-        </Table>
-      </div>
-
-      {/* Footer Phân trang chuẩn */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-2 py-1 text-xs text-slate-600">
-        <div>
-          Hiển thị{' '}
-          <strong className="text-slate-800">
-            {totalElements > 0 ? pageNumber * pageSize + 1 : 0}–
-            {Math.min((pageNumber + 1) * pageSize, totalElements)}
-          </strong>{' '}
-          trên <strong className="text-slate-800">{totalElements}</strong> giảng viên
-        </div>
-
-        <div className="flex items-center gap-3 flex-wrap">
-          {onPageSizeChange && (
-            <div className="flex items-center gap-1.5">
-              <select
-                value={pageSize}
-                onChange={(e) => onPageSizeChange(Number(e.target.value))}
-                aria-label="Số dòng trên mỗi trang"
-                className="h-8 px-2.5 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-700 outline-none focus:border-[#1565C0] focus:ring-1 focus:ring-blue-100 cursor-pointer shadow-2xs"
-              >
-                {PAGE_SIZE_OPTIONS.map((size) => (
-                  <option key={size} value={size}>
-                    {size}/trang
-                  </option>
-                ))}
-              </select>
-            </div>
+            </TableHead>
+            <TableHead className="w-12 text-center text-[11px] font-bold uppercase tracking-wider text-slate-700">
+              STT
+            </TableHead>
+            <TableHead
+              className="w-20 text-center text-[11px] font-bold uppercase tracking-wider text-slate-700"
+              aria-label="Học hàm / Học vị"
+              title="Học hàm / Học vị"
+            />
+            <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+              Họ và tên
+            </TableHead>
+            <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+              Đơn vị / Bộ môn
+            </TableHead>
+            <TableHead className="text-right text-[11px] font-bold uppercase tracking-wider text-slate-700">
+              Vai trò GVHD
+            </TableHead>
+            <TableHead className="text-center text-[11px] font-bold uppercase tracking-wider text-slate-700 w-28 whitespace-nowrap">
+              Thao tác
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody
+          className={cn(
+            'divide-y divide-slate-100',
+            isPlaceholderData && 'opacity-60 transition-opacity',
           )}
+        >
+          {renderBody()}
+        </TableBody>
+      </Table>
 
-          {totalPages > 1 && (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                disabled={pageNumber === 0}
-                onClick={() => onPageChange(pageNumber - 1)}
-                className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition shadow-2xs"
-              >
-                Trước
-              </button>
-
-              {Array.from({ length: totalPages }, (_, i) => i)
-                .filter(
-                  (p) =>
-                    p === 0 ||
-                    p === totalPages - 1 ||
-                    Math.abs(p - pageNumber) <= 1,
-                )
-                .map((p, idx, arr) => {
-                  const prev = arr[idx - 1]
-                  const showEllipsis = prev !== undefined && p - prev > 1
-                  return (
-                    <span key={p} className="flex items-center">
-                      {showEllipsis && (
-                        <span className="px-1 text-slate-400">…</span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onPageChange(p)}
-                        className={cn(
-                          'h-8 w-8 rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer',
-                          p === pageNumber
-                            ? 'bg-[#1565C0] text-white shadow-xs'
-                            : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50',
-                        )}
-                      >
-                        {p + 1}
-                      </button>
-                    </span>
-                  )
-                })}
-
-              <button
-                type="button"
-                disabled={pageNumber >= totalPages - 1}
-                onClick={() => onPageChange(pageNumber + 1)}
-                className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition shadow-2xs"
-              >
-                Sau
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
+      {data && (
+        <TablePagination
+          data={data}
+          disabled={isPending || isPlaceholderData}
+          onPageChange={onPageChange}
+          itemLabel="giảng viên"
+          pageSizeOptions={onPageSizeChange ? PAGE_SIZE_OPTIONS : undefined}
+          onPageSizeChange={onPageSizeChange}
+        />
+      )}
     </div>
   )
 }

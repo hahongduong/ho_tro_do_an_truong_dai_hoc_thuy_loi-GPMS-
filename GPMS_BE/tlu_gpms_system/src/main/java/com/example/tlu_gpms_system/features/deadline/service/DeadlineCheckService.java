@@ -122,6 +122,12 @@ public interface DeadlineCheckService {
     void checkDeadline(String templateCode, Long semesterId);
 
     /**
+     * Chỉ kiểm tra hạn kết thúc của mốc: không kiểm tra giờ bắt đầu.
+     * Mốc chưa thiết lập hoặc chưa đặt giờ kết thúc thì không chặn; có giờ kết thúc mà đã quá thì ném DEADLINE_EXPIRED.
+     */
+    void checkDeadlineEndOnly(String templateCode, Long semesterId);
+
+    /**
      * Kiểm tra xem mốc thời hạn bất kỳ có đang mở tại thời điểm này không (trả về true/false).
      */
     boolean isDeadlineOpen(String templateCode, Long semesterId);

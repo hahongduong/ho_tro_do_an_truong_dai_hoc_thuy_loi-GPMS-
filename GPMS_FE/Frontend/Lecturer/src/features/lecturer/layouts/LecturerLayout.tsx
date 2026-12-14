@@ -6,10 +6,10 @@ import { LecturerHeader } from './components/LecturerHeader'
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'gv_sidebar_collapsed'
 
 const VIEWPORT_LOCKED_PATHS = new Set([
-  '/lecturer/supervisor-requests',
-  '/lecturer/topic-proposals',
-  '/lecturer/outline-review',
-  '/lecturer/report-check',
+  '/lecturer/topic-assignment/supervisor-requests',
+  '/lecturer/topic-assignment/topic-proposals',
+  '/lecturer/topic-assignment/report-check',
+  '/lecturer/review/outline-review',
 ])
 
 function loadInitialCollapsed(): boolean {

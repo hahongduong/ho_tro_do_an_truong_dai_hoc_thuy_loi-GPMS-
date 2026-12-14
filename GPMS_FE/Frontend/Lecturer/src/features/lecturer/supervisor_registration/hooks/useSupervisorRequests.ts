@@ -65,9 +65,10 @@ export function useLecturerSemesters() {
 }
 
 /** Học kỳ hiện tại (tắt toast lỗi tự động vì có fallback chọn học kỳ mới nhất) */
-export function useLecturerCurrentSemester() {
+export function useLecturerCurrentSemester(enabled = true) {
   return useQuery({
     queryKey: supervisorRegistrationKeys.currentSemester,
+    enabled,
     queryFn: async () => {
       const response = await apiClient.get<ApiResponse<SemesterResponse>>(
         API_ENDPOINTS.semester.current,

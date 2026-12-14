@@ -321,7 +321,7 @@ describe('GuidingEvaluationPage integration', () => {
     await waitFor(() => {
       expect(requests.some((r) => sentUrl(r).startsWith('/api/v1/deadlines'))).toBe(true)
     })
-    expect(screen.getByText('Chưa có')).toBeInTheDocument()
+    expect(screen.getByText('Không giới hạn thời gian')).toBeInTheDocument()
   })
 
   it('renders filters (year, semester, search, deadline) above status tabs with outline review UI style', async () => {

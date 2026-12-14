@@ -33,7 +33,7 @@ const ITC321 = defineItc({
   procedure: '1. Đăng nhập vai trò Thư ký hội đồng.\n2. Mở màn hình "Hội đồng của tôi" (/lecturer/defense/councils).',
   expected:
     '1. Gọi GET /defense-council/my, HTTP 200, code = 1000; trả về 1 hội đồng KTPM202601 "HD KTPM 01", vai trò Thư ký, 7 sinh viên, đã công bố.\n' +
-    '2. Bảng có 1 dòng "KTPM202601" – "HD KTPM 01", ngày 21/11/2026, "Chưa xếp phòng", vai trò "Thư ký", "7 sinh viên", trạng thái "Đã công bố".\n' +
+    '2. Bảng có 1 dòng "KTPM202601" – "HD KTPM 01", ngày 21/11/2026, "Chưa xếp phòng", vai trò "Thư ký", "7 sinh viên"; không có cột trạng thái.\n' +
     '3. Nút lọc "Tất cả" đếm 1, "Thư ký" đếm 1, "Chủ tịch" đếm 0, "Ủy viên" đếm 0.',
   precondition: PRE_BASE,
 });
@@ -173,7 +173,8 @@ test.describe('Hội đồng đảm nhận (Thư ký hội đồng)', () => {
       expect(body.data[0]).toMatchObject({ code: 'KTPM202601', name: 'HD KTPM 01', myRole: 'SECRETARY', studentCount: 7, status: 'PUBLISHED' });
 
       const row = councilRow(page);
-      for (const t of ['HD KTPM 01', '21/11/2026', 'Chưa xếp phòng', 'Thư ký', '7 sinh viên', 'Đã công bố']) await expect(row).toContainText(t);
+      for (const t of ['HD KTPM 01', '21/11/2026', 'Chưa xếp phòng', 'Thư ký', '7 sinh viên']) await expect(row).toContainText(t);
+      await expect(row).not.toContainText('Đã công bố');
       await expect(roleFilter(page, 'Tất cả')).toContainText('1');
       await expect(roleFilter(page, 'Thư ký')).toContainText('1');
       await expect(roleFilter(page, 'Chủ tịch')).toContainText('0');

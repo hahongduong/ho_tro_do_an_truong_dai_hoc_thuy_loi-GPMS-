@@ -1,5 +1,6 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
+import { useLecturerBasePath } from '@/features/lecturer/layouts'
 import {
   Award,
   Calendar,
@@ -27,6 +28,7 @@ export interface ScheduleEvent {
   type: 'council' | 'review'
   councilId?: string
   code: string
+  councilName?: string // tên Hội đồng (hiển thị thay cho mã)
   title: string
   subTitle: string
   role: string
@@ -70,6 +72,7 @@ interface DefenseEventDetailDialogProps {
 export const DefenseEventDetailDialog: React.FC<
   DefenseEventDetailDialogProps
 > = ({ open, onOpenChange, event }) => {
+  const basePath = useLecturerBasePath()
   if (!event) return null
 
   const isCouncil = event.type === 'council'
@@ -261,7 +264,7 @@ export const DefenseEventDetailDialog: React.FC<
                   GVHD: <b className="text-slate-800">{event.supervisor || '—'}</b>
                 </div>
                 <div>
-                  Hội đồng: <b className="text-slate-800">{event.code}</b>
+                  Hội đồng: <b className="text-slate-800">{event.councilName || event.code}</b>
                 </div>
               </div>
               {event.score !== null && event.score !== undefined && (
@@ -304,7 +307,7 @@ export const DefenseEventDetailDialog: React.FC<
 
           {isCouncil && event.councilId && (
             <Link
-              to={`/lecturer/defense/councils/${event.councilId}`}
+              to={`${basePath}/defense/councils/${event.councilId}`}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1565C0] hover:bg-[#0D47A1] text-white text-xs font-bold transition shadow-xs"
             >
               <Award className="w-3.5 h-3.5" />
@@ -314,11 +317,15 @@ export const DefenseEventDetailDialog: React.FC<
 
           {!isCouncil && (
             <Link
-              to="/lecturer/defense/reviews"
+              to={
+                event.councilId
+                  ? `${basePath}/defense/councils/${event.councilId}?tab=review&sv=${event.id}`
+                  : `${basePath}/defense/councils`
+              }
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition shadow-xs"
             >
               <ClipboardCheck className="w-3.5 h-3.5" />
-              <span>Đến trang Đánh giá phản biện</span>
+              <span>Đến tab Phản biện</span>
             </Link>
           )}
         </DialogFooter>

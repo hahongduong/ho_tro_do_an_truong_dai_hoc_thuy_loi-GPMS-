@@ -213,7 +213,7 @@ describe('StudentOutlinePage', () => {
 
     const { container } = renderPage()
 
-    const fileLink = screen.getByRole('link', { name: 'Pham Thai An' })
+    const fileLink = screen.getByRole('link', { name: 'Pham_Thai_An_Decuong' })
     expect(fileLink).toHaveAttribute(
       'href',
       'https://res.cloudinary.com/demo/raw/upload/de_cuong_bat_ky.pdf',

@@ -68,6 +68,19 @@ public class SemesterDeadline {
     @Column(name = "updated_at")
     LocalDateTime updatedAt;
 
+    /**
+     * Đã tới giờ bắt đầu và chưa quá giờ kết thúc. Mốc chưa đặt giờ kết thúc thì mở từ giờ bắt đầu, chưa có hạn cuối.
+     * Chưa đặt giờ bắt đầu = mốc chưa được thiết lập nên không mở.
+     */
+    public boolean isOpenAt(LocalDateTime now) {
+        return startDate != null && !now.isBefore(startDate) && !isEndedAt(now);
+    }
+
+    /** Đã quá giờ kết thúc (đúng giờ kết thúc vẫn còn hạn). Chưa đặt giờ kết thúc thì chưa bao giờ quá hạn. */
+    public boolean isEndedAt(LocalDateTime now) {
+        return endDate != null && now.isAfter(endDate);
+    }
+
     @PrePersist
     protected void onCreate() {
         this.createdAt = LocalDateTime.now();

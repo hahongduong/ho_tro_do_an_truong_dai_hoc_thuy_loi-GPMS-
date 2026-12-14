@@ -2,6 +2,8 @@ package com.example.tlu_gpms_system.features.semester.controller;
 
 import com.example.tlu_gpms_system.common.dto.APIResponse;
 import com.example.tlu_gpms_system.common.dto.PageResponse;
+import com.example.tlu_gpms_system.configuration.exception.AppException;
+import com.example.tlu_gpms_system.configuration.exception.ErrorCode;
 import com.example.tlu_gpms_system.features.semester.dto.request.SemesterConfigRequest;
 import com.example.tlu_gpms_system.features.semester.dto.response.SemesterConfigResponse;
 import com.example.tlu_gpms_system.features.semester.dto.request.SemesterRequest;
@@ -42,7 +44,7 @@ public class SemesterController {
             default -> "startDate";
         };
         Sort.Direction direction = "ASC".equalsIgnoreCase(sortDir) ? Sort.Direction.ASC : Sort.Direction.DESC;
-        Pageable pageable = PageRequest.of(page, size, Sort.by(direction, validSortBy));
+        Pageable pageable = toPageable(page, size, Sort.by(direction, validSortBy));
 
         return APIResponse.<PageResponse<SemesterResponse>>builder()
                 .code(1000)
@@ -113,5 +115,13 @@ public class SemesterController {
                 .code(1000)
                 .message("Đồng bộ học kỳ thành công")
                 .build();
+    }
+
+    // page âm hoặc size < 1 làm PageRequest.of ném IllegalArgumentException (500) -> trả 400 INVALID_REQUEST
+    private Pageable toPageable(int page, int size, Sort sort) {
+        if (page < 0 || size < 1) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+        return PageRequest.of(page, size, sort);
     }
 }

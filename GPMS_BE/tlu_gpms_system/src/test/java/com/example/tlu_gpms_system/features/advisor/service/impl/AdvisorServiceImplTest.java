@@ -1,5 +1,6 @@
 package com.example.tlu_gpms_system.features.advisor.service.impl;
 
+import com.example.tlu_gpms_system.common.utils.mail.NotificationMailSender;
 import com.example.tlu_gpms_system.common.enums.ActiveStatus;
 import com.example.tlu_gpms_system.common.enums.SemesterStatus;
 import com.example.tlu_gpms_system.configuration.exception.AppException;
@@ -12,6 +13,7 @@ import com.example.tlu_gpms_system.features.account.repository.AcademicTitleRepo
 import com.example.tlu_gpms_system.features.account.repository.AccountRepository;
 import com.example.tlu_gpms_system.features.account.repository.RoleRepository;
 import com.example.tlu_gpms_system.features.account.repository.TeacherRepository;
+import com.example.tlu_gpms_system.features.account.service.TeacherService;
 import com.example.tlu_gpms_system.features.account.service.AuthenticationService;
 import com.example.tlu_gpms_system.features.account.service.helper.teacher.TeacherOrganization;
 import com.example.tlu_gpms_system.features.advisor.dto.request.AdvisorTitleQuotaDTO;
@@ -98,6 +100,8 @@ class AdvisorServiceImplTest {
     @Mock AdvisorRegistrationService advisorRegistrationService;
 
     @Mock AdvisorAssignmentLockService advisorAssignmentLockService;
+    @Mock NotificationMailSender notificationMailSender;
+    @Mock TeacherService teacherService;
     @InjectMocks AdvisorServiceImpl advisorService;
 
     @Captor ArgumentCaptor<List<Account>> accountsCaptor;
@@ -338,7 +342,7 @@ class AdvisorServiceImplTest {
             input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
                     "request = {teacherIds: [lecturer Nguyễn Văn An], maxStudentsPerTeacher: 6}",
             returns = "Lecturer Nguyễn Văn An is added to the supervisor list of Học kỳ 1 năm học 2025-2026 with a limit of 6 students, assigned by the current administrator, and receives the supervisor role instead of the lecturer role",
-            log = "Thầy/Cô đã được thêm vào danh sách Giáo viên hướng dẫn cho Học kỳ 1 năm học 2025-2026")
+            log = "Thầy/Cô đã được phân công giáo viên hướng dẫn Học kỳ 1 năm học 2025-2026")
     void UTC008_assignAdvisors_newTeacher_savedAsSupervisor() {
         Account adminAccount = admin();
         Semester sem = semester(SemesterStatus.ONGOING);
@@ -365,7 +369,7 @@ class AdvisorServiceImplTest {
         assertThat(saved.getStatus()).isEqualTo(ActiveStatus.ACTIVE);
         assertThat(saved.getAssignedBy()).isSameAs(adminAccount);
         verify(notificationService).pushNotification(
-                "Thầy/Cô đã được thêm vào danh sách Giáo viên hướng dẫn cho " + SEMESTER_NAME, an.getAccount());
+                "Thầy/Cô đã được phân công giáo viên hướng dẫn " + SEMESTER_NAME, an.getAccount());
     }
 
     @Test
@@ -619,29 +623,33 @@ class AdvisorServiceImplTest {
     }
 
     @Test
-    @UnitTestCase(id = "UTC021", method = "importAdvisorsExcel", type = Type.ABNORMAL,
-            precondition = "Semester Học kỳ 1 năm học 2025-2026 is in progress. Lecturer Nguyễn Văn An exists but the account is locked",
+    @UnitTestCase(id = "UTC021", method = "importAdvisorsExcel", type = Type.NORMAL,
+            precondition = "Semester Học kỳ 1 năm học 2025-2026 is in progress. Lecturer Nguyễn Văn An (role Giảng viên) exists but the account is locked and is not in the supervisor list",
             input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
                     "file = .xlsx file with 1 data row: Mã GV GV001, Học vị TS., Họ và tên Nguyễn Văn An, Email an.nv@tlu.edu.vn, Hạn mức 5",
-            returns = "The result reports 1 row in total, 0 successful, 1 failed",
-            log = "Row 2: \"Tài khoản giảng viên đang bị khóa hoặc ngưng hoạt động\"")
-    void UTC021_importAdvisorsExcel_teacherAccountLocked_rowFailed() {
+            returns = "The result reports 1 row in total, 1 successful, 0 failed. The account of Nguyễn Văn An is unlocked, promoted to Giảng viên hướng dẫn and added to the supervisor list with quota 5")
+    void UTC021_importAdvisorsExcel_teacherAccountLocked_reactivateAndAssign() {
         given(authenticationService.getAccountInfo()).willReturn(admin());
         stubSemester(semester(SemesterStatus.ONGOING));
         Teacher an = teacherAn("LECTURER");
         an.getAccount().setStatus(false);
         given(academicTitleRepository.findByText("TS.")).willReturn(Optional.of(tsTitle()));
         given(teacherRepository.findByEmail("an.nv@tlu.edu.vn")).willReturn(Optional.of(an));
+        given(roleRepository.findById("SUPERVISOR")).willReturn(Optional.of(role("SUPERVISOR")));
         MockMultipartFile file = excel(header(), new String[]{"GV001", "TS.", "Nguyễn Văn An", "an.nv@tlu.edu.vn", "5"});
 
         TeacherImportResponse result = advisorService.importAdvisorsExcel("10", file);
 
         assertThat(result.getTotalRows()).isEqualTo(1);
-        assertThat(result.getSuccessCount()).isZero();
-        assertThat(result.getFailedCount()).isEqualTo(1);
-        assertThat(result.getErrors().get(0).getRowNumber()).isEqualTo(2);
-        assertThat(result.getErrors().get(0).getReason()).isEqualTo("Tài khoản giảng viên đang bị khóa hoặc ngưng hoạt động");
-        verify(semesterAdvisorRepository, never()).save(any(SemesterAdvisor.class));
+        assertThat(result.getSuccessCount()).isEqualTo(1);
+        assertThat(result.getFailedCount()).isZero();
+        verify(accountRepository).save(accountCaptor.capture());
+        assertThat(accountCaptor.getValue().getStatus()).isTrue();
+        assertThat(roleNames(accountCaptor.getValue())).containsExactly("SUPERVISOR");
+        verify(semesterAdvisorRepository).save(advisorCaptor.capture());
+        assertThat(advisorCaptor.getValue().getTeacher()).isSameAs(an);
+        assertThat(advisorCaptor.getValue().getMaxStudents()).isEqualTo(5);
+        verify(teacherService, never()).createNewTeachers(anyList());
     }
 
     @Test
@@ -650,7 +658,7 @@ class AdvisorServiceImplTest {
             input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
                     "file = .xlsx file with 1 data row: Mã GV GV001, Học vị TS., Họ và tên Nguyễn Văn An, Email an.nv@tlu.edu.vn, Hạn mức 5",
             returns = "The result reports 1 row in total, 0 successful, 1 failed",
-            log = "Row 2: \"Tài khoản không có vai trò giảng viên\"")
+            log = "Row 2: \"Tài khoản không phải giáo viên, không được import\"")
     void UTC022_importAdvisorsExcel_teacherAccountOnlyStudentRole_rowFailed() {
         given(authenticationService.getAccountInfo()).willReturn(admin());
         stubSemester(semester(SemesterStatus.ONGOING));
@@ -664,7 +672,7 @@ class AdvisorServiceImplTest {
         assertThat(result.getFailedCount()).isEqualTo(1);
         assertThat(result.getSuccessCount()).isZero();
         assertThat(result.getErrors().get(0).getRowNumber()).isEqualTo(2);
-        assertThat(result.getErrors().get(0).getReason()).isEqualTo("Tài khoản không có vai trò giảng viên");
+        assertThat(result.getErrors().get(0).getReason()).isEqualTo("Tài khoản không phải giáo viên, không được import");
         verify(semesterAdvisorRepository, never()).save(any(SemesterAdvisor.class));
     }
 
@@ -674,13 +682,15 @@ class AdvisorServiceImplTest {
             input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
                     "file = .xlsx file with 1 data row: Mã GV GV001, Học vị TS., Họ và tên Nguyễn Văn An, Email an.nv@tlu.edu.vn, Hạn mức 5",
             returns = "The result reports 1 row in total, 0 successful, 1 failed. No account or lecturer is created",
-            log = "Row 2: \"Giáo viên chưa có trong hệ thống, vui lòng thêm giáo viên ở trang Giảng viên trước\"")
+            log = "Row 2: \"Tài khoản không phải giáo viên, không được import\"")
     void UTC023_importAdvisorsExcel_emailUsedByStudent_rowFailed() {
         given(authenticationService.getAccountInfo()).willReturn(admin());
         stubSemester(semester(SemesterStatus.ONGOING));
         given(academicTitleRepository.findByText("TS.")).willReturn(Optional.of(tsTitle()));
-        // Email thuộc tài khoản sinh viên nên không có hồ sơ giáo viên
+        // Email thuộc tài khoản sinh viên nên không có hồ sơ giáo viên -> không phải giáo viên, không import
         given(teacherRepository.findByEmail("an.nv@tlu.edu.vn")).willReturn(Optional.empty());
+        given(accountRepository.findByEmail("an.nv@tlu.edu.vn"))
+                .willReturn(Optional.of(account(301L, "an.nv@tlu.edu.vn", "Nguyễn Văn", "An", true, "STUDENT")));
         MockMultipartFile file = excel(header(), new String[]{"GV001", "TS.", "Nguyễn Văn An", "an.nv@tlu.edu.vn", "5"});
 
         TeacherImportResponse result = advisorService.importAdvisorsExcel("10", file);
@@ -689,35 +699,41 @@ class AdvisorServiceImplTest {
         assertThat(result.getSuccessCount()).isZero();
         assertThat(result.getErrors().get(0).getRowNumber()).isEqualTo(2);
         assertThat(result.getErrors().get(0).getReason())
-                .isEqualTo("Giáo viên chưa có trong hệ thống, vui lòng thêm giáo viên ở trang Giảng viên trước");
+                .isEqualTo("Tài khoản không phải giáo viên, không được import");
+        verify(teacherService, never()).validateNewTeachers(anyList());
+        verify(teacherService, never()).createNewTeachers(anyList());
         verify(accountRepository, never()).save(any(Account.class));
         verify(semesterAdvisorRepository, never()).save(any(SemesterAdvisor.class));
     }
 
     @Test
-    @UnitTestCase(id = "UTC024", method = "importAdvisorsExcel", type = Type.ABNORMAL,
-            precondition = "Semester Học kỳ 1 năm học 2025-2026 is in progress. Email an.nv@tlu.edu.vn is new to the system (no lecturer profile)",
+    @UnitTestCase(id = "UTC024", method = "importAdvisorsExcel", type = Type.NORMAL,
+            precondition = "Semester Học kỳ 1 năm học 2025-2026 is in progress. Email an.nv@tlu.edu.vn is new to the system (no lecturer profile) and the row passes the lecturer creation checks",
             input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
                     "file = .xlsx file with 1 data row: Mã GV GV001, Học vị TS., Họ và tên Nguyễn Văn An, Email an.nv@tlu.edu.vn, Hạn mức 5",
-            returns = "The result reports 1 row in total, 0 successful, 1 failed. No account, lecturer or supervisor assignment is created",
-            log = "Row 2: \"Giáo viên chưa có trong hệ thống, vui lòng thêm giáo viên ở trang Giảng viên trước\"")
-    void UTC024_importAdvisorsExcel_teacherNotInSystem_rowFailed() {
+            returns = "The result reports 1 row in total, 1 successful, 0 failed. Lecturer Nguyễn Văn An is created, promoted from Giảng viên to Giảng viên hướng dẫn and added to the supervisor list with quota 5")
+    void UTC024_importAdvisorsExcel_teacherNotInSystem_createdAndAssigned() {
         given(authenticationService.getAccountInfo()).willReturn(admin());
         stubSemester(semester(SemesterStatus.ONGOING));
         given(academicTitleRepository.findByText("TS.")).willReturn(Optional.of(tsTitle()));
         given(teacherRepository.findByEmail("an.nv@tlu.edu.vn")).willReturn(Optional.empty());
+        Teacher created = teacherAn("LECTURER");
+        given(teacherService.validateNewTeachers(anyList())).willReturn(java.util.Collections.singletonList(null));
+        given(teacherService.createNewTeachers(anyList())).willReturn(List.of(created));
+        given(roleRepository.findById("SUPERVISOR")).willReturn(Optional.of(role("SUPERVISOR")));
         MockMultipartFile file = excel(header(), new String[]{"GV001", "TS.", "Nguyễn Văn An", "an.nv@tlu.edu.vn", "5"});
 
         TeacherImportResponse result = advisorService.importAdvisorsExcel("10", file);
 
-        assertThat(result.getFailedCount()).isEqualTo(1);
-        assertThat(result.getSuccessCount()).isZero();
-        assertThat(result.getErrors().get(0).getRowNumber()).isEqualTo(2);
-        assertThat(result.getErrors().get(0).getReason())
-                .isEqualTo("Giáo viên chưa có trong hệ thống, vui lòng thêm giáo viên ở trang Giảng viên trước");
-        verify(accountRepository, never()).save(any(Account.class));
-        verify(teacherRepository, never()).save(any(Teacher.class));
-        verify(semesterAdvisorRepository, never()).save(any(SemesterAdvisor.class));
+        assertThat(result.getTotalRows()).isEqualTo(1);
+        assertThat(result.getSuccessCount()).isEqualTo(1);
+        assertThat(result.getFailedCount()).isZero();
+        assertThat(result.getErrors()).isEmpty();
+        verify(teacherService).createNewTeachers(anyList());
+        verify(semesterAdvisorRepository).save(advisorCaptor.capture());
+        assertThat(advisorCaptor.getValue().getTeacher()).isSameAs(created);
+        assertThat(advisorCaptor.getValue().getMaxStudents()).isEqualTo(5);
+        assertThat(roleNames(created.getAccount())).containsExactly("SUPERVISOR");
     }
 
     @Test
@@ -857,22 +873,19 @@ class AdvisorServiceImplTest {
             precondition = "Semester Học kỳ 1 năm học 2025-2026 is in progress. An unexpected system error \"Mất kết nối\" happens while looking up the lecturer of the row",
             input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
                     "file = .xlsx file with 1 data row: Mã GV GV001, Học vị TS., Họ và tên Nguyễn Văn An, Email an.nv@tlu.edu.vn, Hạn mức 5",
-            returns = "The import is not aborted. The result reports 1 row in total, 0 successful, 1 failed",
-            log = "Row 2: \"Lỗi xử lý dòng: Mất kết nối\"")
-    void UTC029_importAdvisorsExcel_unexpectedError_rowFailedWithReason() {
+            returns = "The import is aborted: the error is thrown so the whole transaction is rolled back; no supervisor assignment is saved",
+            log = "RuntimeException \"Mất kết nối\"")
+    void UTC029_importAdvisorsExcel_unexpectedError_throwAndRollback() {
         given(authenticationService.getAccountInfo()).willReturn(admin());
         stubSemester(semester(SemesterStatus.ONGOING));
         given(academicTitleRepository.findByText("TS.")).willReturn(Optional.of(tsTitle()));
         given(teacherRepository.findByEmail("an.nv@tlu.edu.vn")).willThrow(new RuntimeException("Mất kết nối"));
         MockMultipartFile file = excel(header(), new String[]{"GV001", "TS.", "Nguyễn Văn An", "an.nv@tlu.edu.vn", "5"});
 
-        TeacherImportResponse result = advisorService.importAdvisorsExcel("10", file);
-
-        assertThat(result.getTotalRows()).isEqualTo(1);
-        assertThat(result.getSuccessCount()).isZero();
-        assertThat(result.getFailedCount()).isEqualTo(1);
-        assertThat(result.getErrors().get(0).getRowNumber()).isEqualTo(2);
-        assertThat(result.getErrors().get(0).getReason()).isEqualTo("Lỗi xử lý dòng: Mất kết nối");
+        assertThatThrownBy(() -> advisorService.importAdvisorsExcel("10", file))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessage("Mất kết nối");
+        verify(teacherService, never()).createNewTeachers(anyList());
         verify(semesterAdvisorRepository, never()).save(any(SemesterAdvisor.class));
     }
 
@@ -2295,5 +2308,573 @@ class AdvisorServiceImplTest {
                 List.of(quotaDto(3L, "TS.", 7, 4))), ErrorCode.SEMESTER_COMPLETED_QUOTA_NOT_EDITABLE);
 
         verify(advisorTitleQuotaRepository, never()).saveAll(anyList());
+    }
+
+    // ===================== Bổ sung độ bao phủ =====================
+
+    private static ThesisTopic topicWithStudent(Teacher lecturer) {
+        return ThesisTopic.builder().lecturer(lecturer)
+                .student(com.example.tlu_gpms_system.features.account.entity.Student.builder().studentCode("2251172489").build())
+                .build();
+    }
+
+    // importAdvisorsExcel(String semesterId, MultipartFile file)
+    @Test
+    @UnitTestCase(id = "UTC103", method = "importAdvisorsExcel", type = Type.NORMAL,
+            precondition = "Semester Học kỳ 1 năm học 2025-2026 is in progress. Lecturer Nguyễn Văn An (role Giảng viên hướng dẫn, no teacher code, title ThS.) has an active account and is not in the supervisor list. Teacher code GV001 is not used by anyone",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "file = .xlsx file with 1 data row: Mã GV GV001, Học vị TS., Họ và tên Nguyễn Văn An, Email an.nv@tlu.edu.vn, Hạn mức 5",
+            returns = "1 row successful. Lecturer Nguyễn Văn An is added to the supervisor list; his teacher code is filled with GV001 and his title is updated from ThS. to TS.")
+    void UTC103_importAdvisorsExcel_teacherWithoutCode_fillCodeAndTitle() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+        stubSemester(semester(SemesterStatus.ONGOING));
+        Teacher an = teacherAn("SUPERVISOR");
+        an.setTeacherCode(null);
+        an.setAcademicTitle(title(1L, "MASTER", "Thạc sĩ", "ThS."));
+        AcademicTitle ts = tsTitle();
+        given(academicTitleRepository.findByText("TS.")).willReturn(Optional.of(ts));
+        given(teacherRepository.findByEmail("an.nv@tlu.edu.vn")).willReturn(Optional.of(an));
+        given(teacherRepository.existsByTeacherCode("GV001")).willReturn(false);
+        MockMultipartFile file = excel(header(), new String[]{"GV001", "TS.", "Nguyễn Văn An", "an.nv@tlu.edu.vn", "5"});
+
+        TeacherImportResponse result = advisorService.importAdvisorsExcel("10", file);
+
+        assertThat(result.getSuccessCount()).isEqualTo(1);
+        verify(teacherRepository).save(teacherCaptor.capture());
+        assertThat(teacherCaptor.getValue().getTeacherCode()).isEqualTo("GV001");
+        assertThat(teacherCaptor.getValue().getAcademicTitle()).isSameAs(ts);
+        verify(accountRepository, never()).save(any(Account.class));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC104", method = "importAdvisorsExcel", type = Type.ABNORMAL,
+            precondition = "Semester Học kỳ 1 năm học 2025-2026 is in progress. The titles are only found by their codes (ASSOCIATE_PROFESSOR, PROFESSOR, DOCTOR, MASTER) or by the abbreviation TS.; none of the 5 e-mails belongs to a lecturer in the system",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "file = .xlsx file with 5 data rows whose Học vị are \"pgs\", \"gs\", \"ts\", \"ths\" and \"TS\" (e-mails a1@tlu.edu.vn to a5@tlu.edu.vn)",
+            returns = "Every title is recognized (Phó Giáo sư, Giáo sư, Tiến sĩ, Thạc sĩ, Tiến sĩ) but all 5 new lecturers fail the creation checks with \"Giáo viên chưa có trong hệ thống, không thể tạo mới: Số điện thoại không được để trống\"")
+    void UTC104_importAdvisorsExcel_titleVariants_recognizedButTeacherMissing() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+        stubSemester(semester(SemesterStatus.ONGOING));
+        given(academicTitleRepository.findByCode("ASSOCIATE_PROFESSOR"))
+                .willReturn(Optional.of(title(4L, "ASSOCIATE_PROFESSOR", "Phó Giáo sư", "PGS.TS.")));
+        given(academicTitleRepository.findByCode("PROFESSOR"))
+                .willReturn(Optional.of(title(5L, "PROFESSOR", "Giáo sư", "GS.TS.")));
+        given(academicTitleRepository.findByCode("DOCTOR")).willReturn(Optional.of(tsTitle()));
+        given(academicTitleRepository.findByCode("MASTER")).willReturn(Optional.of(title(1L, "MASTER", "Thạc sĩ", "ThS.")));
+        // Chỉ "TS." của dòng thứ 5 tìm được theo viết tắt; các lần tra khác không có kết quả
+        java.util.concurrent.atomic.AtomicInteger tsLookups = new java.util.concurrent.atomic.AtomicInteger();
+        given(academicTitleRepository.findByAbbreviation(anyString())).willAnswer(inv ->
+                "TS.".equals(inv.getArgument(0)) && tsLookups.incrementAndGet() > 1
+                        ? Optional.of(tsTitle()) : Optional.empty());
+        MockMultipartFile file = excel(header(),
+                new String[]{"GV01", "pgs", "Nguyễn A", "a1@tlu.edu.vn", "5"},
+                new String[]{"GV02", "gs", "Nguyễn B", "a2@tlu.edu.vn", "5"},
+                new String[]{"GV03", "ts", "Nguyễn C", "a3@tlu.edu.vn", "5"},
+                new String[]{"GV04", "ths", "Nguyễn D", "a4@tlu.edu.vn", "5"},
+                new String[]{"GV05", "TS", "Nguyễn E", "a5@tlu.edu.vn", "5"});
+        given(teacherService.validateNewTeachers(anyList()))
+                .willReturn(java.util.Collections.nCopies(5, "Số điện thoại không được để trống"));
+
+        TeacherImportResponse result = advisorService.importAdvisorsExcel("10", file);
+
+        assertThat(result.getTotalRows()).isEqualTo(5);
+        assertThat(result.getFailedCount()).isEqualTo(5);
+        assertThat(result.getErrors()).extracting("reason").containsOnly(
+                "Giáo viên chưa có trong hệ thống, không thể tạo mới: Số điện thoại không được để trống");
+        verify(teacherService, never()).createNewTeachers(anyList());
+        verify(teacherRepository).findByEmail("a1@tlu.edu.vn");
+        verify(teacherRepository).findByEmail("a5@tlu.edu.vn");
+        verify(academicTitleRepository).findByCode("ASSOCIATE_PROFESSOR");
+        verify(academicTitleRepository).findByCode("PROFESSOR");
+        verify(academicTitleRepository).findByCode("MASTER");
+        verify(semesterAdvisorRepository, never()).save(any(SemesterAdvisor.class));
+    }
+
+    // getAssignedAdvisors(String semesterId, String keyword)
+    @Test
+    @UnitTestCase(id = "UTC105", method = "getAssignedAdvisors", type = Type.BOUNDARY,
+            precondition = "Học kỳ 1 năm học 2025-2026 has 2 active supervisor records: TS. Nguyễn Văn An (1 accepted registration, 1 topic as main supervisor) and a record whose lecturer data is missing",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "keyword = null",
+            returns = "Both records are listed: Nguyễn Văn An with 1 current student; the record without lecturer with 0 current students")
+    void UTC105_getAssignedAdvisors_recordWithoutTeacher_zeroStudents() {
+        Semester sem = semester(SemesterStatus.ONGOING);
+        stubSemester(sem);
+        Teacher an = teacherAn("SUPERVISOR");
+        SemesterAdvisor saAn = advisor(501L, sem, an, 5);
+        SemesterAdvisor saEmpty = advisor(502L, sem, null, 5);
+        given(semesterAdvisorRepository.findAllActiveWithTeacherDetailsBySemesterId(10L)).willReturn(List.of(saAn, saEmpty));
+        given(thesisTopicService.getTopicsInSemesterWithDetails(10L)).willReturn(List.of(topicWithStudent(an)));
+        SemesterAdvisorResponse respAn = SemesterAdvisorResponse.builder().teacherId(101L).build();
+        SemesterAdvisorResponse respEmpty = SemesterAdvisorResponse.builder().build();
+        given(advisorMapping.toResponse(saAn)).willReturn(respAn);
+        given(advisorMapping.toResponse(saEmpty)).willReturn(respEmpty);
+        given(advisorRegistrationService.countUsedQuotaByLecturer(10L, 101L)).willReturn(1L);
+
+        List<SemesterAdvisorResponse> result = advisorService.getAssignedAdvisors("10", null);
+
+        assertThat(result).containsExactly(respAn, respEmpty);
+        assertThat(respAn.getCurrentStudents()).isEqualTo(1);
+        assertThat(respEmpty.getCurrentStudents()).isZero();
+        verify(advisorRegistrationService, never()).countUsedQuotaByLecturer(eq(10L), eq(null));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC106", method = "getAssignedAdvisors", type = Type.NORMAL,
+            precondition = "Học kỳ 1 năm học 2025-2026 has 2 active supervisor records: TS. Nguyễn Văn An of the major Kỹ thuật phần mềm and a record whose lecturer data is missing",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "keyword = \"  Kỹ thuật  \"",
+            returns = "Only Nguyễn Văn An is listed because his major name contains the keyword; the record without lecturer is left out")
+    void UTC106_getAssignedAdvisors_keywordMatchesMajor_skipRecordWithoutTeacher() {
+        Semester sem = semester(SemesterStatus.ONGOING);
+        stubSemester(sem);
+        Teacher an = teacherAn("SUPERVISOR");
+        an.setMajor(major(5L, "Kỹ thuật phần mềm"));
+        an.getAccount().setFirstName(null);
+        SemesterAdvisor saAn = advisor(501L, sem, an, 5);
+        SemesterAdvisor saEmpty = advisor(502L, sem, null, 5);
+        given(semesterAdvisorRepository.findAllActiveWithTeacherDetailsBySemesterId(10L)).willReturn(List.of(saEmpty, saAn));
+        SemesterAdvisorResponse respAn = SemesterAdvisorResponse.builder().teacherId(101L).build();
+        given(advisorMapping.toResponse(saAn)).willReturn(respAn);
+
+        List<SemesterAdvisorResponse> result = advisorService.getAssignedAdvisors("10", "  Kỹ thuật  ");
+
+        assertThat(result).containsExactly(respAn);
+        verify(advisorMapping, never()).toResponse(saEmpty);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC107", method = "getAssignedAdvisors", type = Type.NORMAL,
+            precondition = "Học kỳ 1 năm học 2025-2026 is identified by its public identifier and has no supervisor yet",
+            input = "semesterId = public identifier of Học kỳ 1 năm học 2025-2026\n" +
+                    "keyword = null",
+            returns = "The semester is found by its public identifier and an empty list is returned")
+    void UTC107_getAssignedAdvisors_semesterByPublicId_returnEmpty() {
+        Semester sem = semester(SemesterStatus.ONGOING);
+        UUID publicId = UUID.randomUUID();
+        given(semesterRepository.findByPublicId(publicId)).willReturn(Optional.of(sem));
+
+        List<SemesterAdvisorResponse> result = advisorService.getAssignedAdvisors(publicId.toString(), null);
+
+        assertThat(result).isEmpty();
+        verify(semesterAdvisorRepository).findAllBySemesterId(10L);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC108", method = "getAssignedAdvisors", type = Type.ABNORMAL,
+            precondition = "No semester has the given public identifier",
+            input = "semesterId = unknown public identifier\n" +
+                    "keyword = null",
+            exception = "Không tìm thấy học kỳ yêu cầu")
+    void UTC108_getAssignedAdvisors_unknownPublicId_throwAppException() {
+        UUID publicId = UUID.randomUUID();
+        given(semesterRepository.findByPublicId(publicId)).willReturn(Optional.empty());
+
+        assertAppError(() -> advisorService.getAssignedAdvisors(publicId.toString(), null), ErrorCode.SEMESTER_NOT_FOUND);
+        verify(semesterAdvisorRepository, never()).findAllBySemesterId(any());
+    }
+
+    // getAdvisorTitleQuotas(String semesterId, String majorIdParam)
+    @Test
+    @UnitTestCase(id = "UTC109", method = "getAdvisorTitleQuotas", type = Type.ABNORMAL,
+            precondition = "The user can manage all majors",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "majorId = \"abc\" (neither a number nor a public identifier)",
+            exception = "Không tìm thấy ngành")
+    void UTC109_getAdvisorTitleQuotas_invalidMajorId_throwAppException() {
+        given(majorScopeResolver.current()).willReturn(MajorScope.allMajors());
+        stubSemester(semester(SemesterStatus.ONGOING));
+
+        assertAppError(() -> advisorService.getAdvisorTitleQuotas("10", "abc"), ErrorCode.MAJOR_NOT_FOUND);
+        verify(majorRepository, never()).findById(any());
+    }
+
+    // getAdvisorTitleQuotas(String semesterId)
+    @Test
+    @UnitTestCase(id = "UTC110", method = "getAdvisorTitleQuotas", type = Type.BOUNDARY,
+            precondition = "No quota is configured anywhere and the list of academic titles cannot be read",
+            input = "semesterId = null",
+            returns = "The 4 built-in titles are returned in order: MASTER, DOCTOR, ASSOCIATE_PROFESSOR, PROFESSOR, all without quota")
+    void UTC110_getAdvisorTitleQuotas_titleListUnreadable_returnBuiltInTitles() {
+        given(majorScopeResolver.current()).willReturn(MajorScope.allMajors());
+        given(academicTitleRepository.findAllByOrderBySortOrderAsc()).willThrow(new RuntimeException("db down"));
+
+        List<AdvisorTitleQuotaDTO> result = advisorService.getAdvisorTitleQuotas(null);
+
+        assertThat(result).extracting(AdvisorTitleQuotaDTO::getTitleCode)
+                .containsExactly("MASTER", "DOCTOR", "ASSOCIATE_PROFESSOR", "PROFESSOR");
+        assertThat(result).allSatisfy(q -> assertThat(q.getInternalQuota()).isNull());
+    }
+
+    // saveAdvisorTitleQuotas(String semesterId, List<AdvisorTitleQuotaDTO> dtoList)
+    @Test
+    @UnitTestCase(id = "UTC111", method = "saveAdvisorTitleQuotas", type = Type.BOUNDARY,
+            precondition = "No quota is configured anywhere; the academic titles table is empty",
+            input = "semesterId = null\n" +
+                    "quotas = null",
+            returns = "Nothing is saved; the current quota table (the 4 built-in titles) is returned")
+    void UTC111_saveAdvisorTitleQuotas_withoutMajorQuotasNull_returnCurrentConfig() {
+        given(majorScopeResolver.current()).willReturn(MajorScope.allMajors());
+
+        List<AdvisorTitleQuotaDTO> result = advisorService.saveAdvisorTitleQuotas(null, null);
+
+        assertThat(result).hasSize(4);
+        verify(advisorTitleQuotaRepository, never()).saveAll(anyList());
+    }
+
+    // saveAdvisorTitleQuotas(String semesterId, String majorIdParam, List<AdvisorTitleQuotaDTO> dtoList)
+    @Test
+    @UnitTestCase(id = "UTC112", method = "saveAdvisorTitleQuotas", type = Type.BOUNDARY,
+            precondition = "The default (semester-independent) quota table is empty, the list of academic titles cannot be read, the system has no major and no semester is in progress",
+            input = "semesterId = null\n" +
+                    "majorId = null\n" +
+                    "quotas = [{titleCode: \"DOCTOR\", academicTitle: \"TS.\", internalQuota: 7, externalQuota: 4}]",
+            returns = "A new default quota row Tiến sĩ (DOCTOR, TS.) with 7 internal / 4 external students is saved without a title link; no supervisor limit is synchronized because no semester is in progress")
+    void UTC112_saveAdvisorTitleQuotas_defaultConfigTitlesUnreadable_saveNewRow() {
+        given(majorScopeResolver.current()).willReturn(MajorScope.allMajors());
+        given(academicTitleRepository.findAll()).willThrow(new RuntimeException("db down"));
+        AdvisorTitleQuotaDTO dto = AdvisorTitleQuotaDTO.builder().titleCode("DOCTOR").academicTitle("TS.")
+                .internalQuota(7).externalQuota(4).build();
+
+        advisorService.saveAdvisorTitleQuotas(null, null, List.of(dto));
+
+        verify(advisorTitleQuotaRepository).saveAll(quotasCaptor.capture());
+        AdvisorTitleQuota saved = quotasCaptor.getValue().get(0);
+        assertThat(saved.getSemester()).isNull();
+        assertThat(saved.getMajor()).isNull();
+        assertThat(saved.getAcademicTitleRef()).isNull();
+        assertThat(saved.getTitleCode()).isEqualTo("DOCTOR");
+        assertThat(saved.getTitleName()).isEqualTo("Tiến sĩ");
+        assertThat(saved.getAcademicTitle()).isEqualTo("TS.");
+        assertThat(saved.getInternalQuota()).isEqualTo(7);
+        verify(semesterRepository).findFirstByStatus(SemesterStatus.ONGOING);
+        verify(semesterAdvisorRepository, never()).findAllBySemesterId(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC113", method = "saveAdvisorTitleQuotas", type = Type.NORMAL,
+            precondition = "Học kỳ 1 năm học 2025-2026 is in progress and has no supervisor. Its common quota table has row #7 (ThS.); the table of the major Kỹ thuật phần mềm has a TS. row. Title Tiến sĩ exists",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "majorId = null\n" +
+                    "quotas = [{id: 7, academicTitleId: Tiến sĩ, internalQuota: 7, externalQuota: 4}]",
+            returns = "Common row #7 is found by its id and becomes Tiến sĩ (TS.) with 7 / 4 students; the TS. row of the major Kỹ thuật phần mềm is found by title and updated to 7 / 4 for that major")
+    void UTC113_saveAdvisorTitleQuotas_matchByRowIdAndByCategory_updateRows() {
+        given(majorScopeResolver.current()).willReturn(MajorScope.allMajors());
+        stubSemester(semester(SemesterStatus.ONGOING));
+        AcademicTitle ts = tsTitle();
+        Major ktpm = major(5L, "Kỹ thuật phần mềm");
+        AdvisorTitleQuota common = AdvisorTitleQuota.builder().id(7L).academicTitle("ThS.").titleCode("MASTER")
+                .titleName("Thạc sĩ").internalQuota(5).externalQuota(3).build();
+        AdvisorTitleQuota ofMajor = AdvisorTitleQuota.builder().id(8L).academicTitle("TS.").titleCode("DOCTOR")
+                .titleName("Tiến sĩ").internalQuota(6).externalQuota(3).build();
+        given(academicTitleRepository.findAll()).willReturn(List.of(ts));
+        given(majorRepository.findAll()).willReturn(List.of(ktpm));
+        given(advisorTitleQuotaRepository.findBySemesterIdAndMajorIsNull(10L)).willReturn(List.of(common));
+        given(advisorTitleQuotaRepository.findBySemesterIdAndMajorId(10L, 5L)).willReturn(List.of(ofMajor));
+        AdvisorTitleQuotaDTO dto = AdvisorTitleQuotaDTO.builder().id(7L).academicTitleId(3L)
+                .internalQuota(7).externalQuota(4).build();
+
+        advisorService.saveAdvisorTitleQuotas("10", null, List.of(dto));
+
+        assertThat(common.getAcademicTitle()).isEqualTo("TS.");
+        assertThat(common.getTitleCode()).isEqualTo("DOCTOR");
+        assertThat(common.getTitleName()).isEqualTo("Tiến sĩ");
+        assertThat(common.getAcademicTitleRef()).isSameAs(ts);
+        assertThat(common.getInternalQuota()).isEqualTo(7);
+        assertThat(ofMajor.getMajor()).isSameAs(ktpm);
+        assertThat(ofMajor.getInternalQuota()).isEqualTo(7);
+        assertThat(ofMajor.getExternalQuota()).isEqualTo(4);
+        verify(advisorTitleQuotaRepository, times(2)).saveAll(anyList());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC114", method = "saveAdvisorTitleQuotas", type = Type.ABNORMAL,
+            precondition = "Học kỳ 1 năm học 2025-2026 is in progress and has 2 supervisor records: TS. Nguyễn Văn An (main supervisor of 1 topic) and a record whose lecturer data is missing. Counting the students of Nguyễn Văn An fails",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "majorId = null\n" +
+                    "quotas = [{academicTitleId: Tiến sĩ, academicTitle: \"TS.\", internalQuota: 7, externalQuota: 4}]",
+            returns = "The quotas are saved; the record without lecturer is skipped and the limit of Nguyễn Văn An stays 5 because the synchronization error is only logged")
+    void UTC114_saveAdvisorTitleQuotas_syncError_keepAdvisorLimit() {
+        given(majorScopeResolver.current()).willReturn(MajorScope.allMajors());
+        Semester sem = semester(SemesterStatus.ONGOING);
+        stubSemester(sem);
+        Teacher an = teacherAn("SUPERVISOR");
+        SemesterAdvisor saAn = advisor(501L, sem, an, 5);
+        given(academicTitleRepository.findAll()).willReturn(List.of(tsTitle()));
+        given(semesterAdvisorRepository.findAllBySemesterId(10L)).willReturn(List.of(advisor(502L, sem, null, 5), saAn));
+        given(thesisTopicService.getTopicsInSemesterWithDetails(10L)).willReturn(List.of(topicWithStudent(an)));
+        given(advisorRegistrationService.countUsedQuotaByLecturer(10L, 101L)).willThrow(new RuntimeException("db down"));
+
+        advisorService.saveAdvisorTitleQuotas("10", null, List.of(quotaDto(3L, "TS.", 7, 4)));
+
+        verify(advisorTitleQuotaRepository).saveAll(anyList());
+        assertThat(saAn.getMaxStudents()).isEqualTo(5);
+        verify(semesterAdvisorRepository, never()).saveAll(anyList());
+    }
+
+    // resolveQuota(Teacher teacher, Semester semester, Integer requestedQuota)
+    @Test
+    @UnitTestCase(id = "UTC115", method = "resolveQuota", type = Type.BOUNDARY,
+            precondition = "Học kỳ 1 năm học 2025-2026 configures TS. = 7 internal / 4 external students. Internal lecturer \"An\" has no title and no first name",
+            input = "teacher = internal lecturer An without title\n" +
+                    "semester = Học kỳ 1 năm học 2025-2026\n" +
+                    "requestedQuota = null",
+            returns = "5 (default for an internal lecturer without a recognized title)")
+    void UTC115_resolveQuota_noTitleNoFirstName_returnDefault() {
+        Semester sem = semester(SemesterStatus.ONGOING);
+        Teacher an = teacher(101L, account(201L, "an.nv@tlu.edu.vn", null, "An", true, "SUPERVISOR"), null, TLU);
+        AdvisorTitleQuota tsRow = AdvisorTitleQuota.builder().id(1L).academicTitle("TS.").build();
+        given(advisorTitleQuotaRepository.findBySemesterIdAndMajorIsNull(10L)).willReturn(List.of(tsRow));
+        given(advisorMapping.toListQuotaDTO(List.of(tsRow))).willReturn(List.of(quotaDto(3L, "TS.", 7, 4)));
+
+        Integer result = advisorService.resolveQuota(an, sem, null);
+
+        assertThat(result).isEqualTo(5);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC116", method = "resolveQuota", type = Type.NORMAL,
+            precondition = "Học kỳ 1 năm học 2025-2026 configures the TS. category (no title link) = 6 internal / 3 external students. Internal lecturer Nguyễn Văn An has a TS. title record different from the configured one",
+            input = "teacher = internal lecturer Nguyễn Văn An (TS.)\n" +
+                    "semester = Học kỳ 1 năm học 2025-2026\n" +
+                    "requestedQuota = null",
+            returns = "6 (the configured internal quota found by the title category TS.)")
+    void UTC116_resolveQuota_matchByTitleCategory_useConfigured() {
+        Semester sem = semester(SemesterStatus.ONGOING);
+        Teacher an = teacherAn("SUPERVISOR");
+        an.setAcademicTitle(title(99L, "DOCTOR_OLD", "Tiến sĩ", "TS."));
+        AdvisorTitleQuota tsRow = AdvisorTitleQuota.builder().id(1L).academicTitle("TS.").build();
+        given(advisorTitleQuotaRepository.findBySemesterIdAndMajorIsNull(10L)).willReturn(List.of(tsRow));
+        given(advisorMapping.toListQuotaDTO(List.of(tsRow))).willReturn(List.of(quotaDto(null, "TS.", 6, 3)));
+
+        Integer result = advisorService.resolveQuota(an, sem, null);
+
+        assertThat(result).isEqualTo(6);
+    }
+
+    // ensureSemesterAdvisor(Long semesterId, UUID teacherPublicId)
+    @Test
+    @UnitTestCase(id = "UTC117", method = "ensureSemesterAdvisor", type = Type.BOUNDARY,
+            precondition = "Lecturer Nguyễn Văn An (role Giáo viên, active account) is not a supervisor of Học kỳ 1 năm học 2025-2026. The supervisor role does not exist in the system yet",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "teacherPublicId = public identifier of lecturer Nguyễn Văn An",
+            returns = "The supervisor role \"Giảng viên hướng dẫn\" is created and given to Nguyễn Văn An; a supervisor assignment is created")
+    void UTC117_ensureSemesterAdvisor_supervisorRoleMissing_createRole() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+        stubSemester(semester(SemesterStatus.ONGOING));
+        Teacher an = teacherAn("LECTURER");
+        given(teacherRepository.findByPublicId(an.getPublicId())).willReturn(Optional.of(an));
+        given(roleRepository.findById("SUPERVISOR")).willReturn(Optional.empty());
+        given(roleRepository.save(any(Role.class))).willAnswer(inv -> inv.getArgument(0));
+        given(semesterAdvisorRepository.save(any(SemesterAdvisor.class))).willAnswer(inv -> inv.getArgument(0));
+
+        advisorService.ensureSemesterAdvisor(10L, an.getPublicId());
+
+        ArgumentCaptor<Role> roleCaptor = ArgumentCaptor.forClass(Role.class);
+        verify(roleRepository).save(roleCaptor.capture());
+        assertThat(roleCaptor.getValue().getName()).isEqualTo("SUPERVISOR");
+        assertThat(roleCaptor.getValue().getDescription()).isEqualTo("Giảng viên hướng dẫn");
+        assertThat(roleNames(an.getAccount())).containsExactly("SUPERVISOR");
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC118", method = "ensureSemesterAdvisor", type = Type.ABNORMAL,
+            precondition = "Lecturer Nguyễn Văn An has an active account without any role and is not a supervisor of Học kỳ 1 năm học 2025-2026",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "teacherPublicId = public identifier of lecturer Nguyễn Văn An",
+            exception = "Không tìm thấy thông tin giảng viên")
+    void UTC118_ensureSemesterAdvisor_accountWithoutRole_throwAppException() {
+        stubSemester(semester(SemesterStatus.ONGOING));
+        Teacher an = teacherAn();
+        given(teacherRepository.findByPublicId(an.getPublicId())).willReturn(Optional.of(an));
+
+        assertAppError(() -> advisorService.ensureSemesterAdvisor(10L, an.getPublicId()), ErrorCode.TEACHER_NOT_FOUND);
+        verify(semesterAdvisorRepository, never()).save(any(SemesterAdvisor.class));
+    }
+
+    // updateAdvisorQuota(String semesterId, String teacherOrAdvisorId, Integer maxStudents)
+    @Test
+    @UnitTestCase(id = "UTC119", method = "updateAdvisorQuota", type = Type.NORMAL,
+            precondition = "Học kỳ 1 năm học 2025-2026 is in progress. Supervisor TS. Nguyễn Văn An has a limit of 5 students and is main supervisor of 1 topic",
+            input = "semesterId = null\n" +
+                    "teacherOrAdvisorId = \"101\" (lecturer Nguyễn Văn An)\n" +
+                    "maxStudents = 6",
+            returns = "The semester in progress (taken from the supervisor record) is used and the limit becomes 6 students")
+    void UTC119_updateAdvisorQuota_semesterNull_useAdvisorSemester() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+        Semester sem = semester(SemesterStatus.ONGOING);
+        given(semesterRepository.findFirstByStatus(SemesterStatus.ONGOING)).willReturn(Optional.of(sem));
+        Teacher an = teacherAn("SUPERVISOR");
+        SemesterAdvisor sa = advisor(501L, sem, an, 5);
+        given(semesterAdvisorRepository.findBySemesterIdAndTeacherId(10L, 101L)).willReturn(Optional.of(sa));
+        given(thesisTopicService.getTopicsInSemesterWithDetails(10L)).willReturn(List.of(topicWithStudent(an)));
+        given(semesterAdvisorRepository.save(any(SemesterAdvisor.class))).willAnswer(inv -> inv.getArgument(0));
+
+        advisorService.updateAdvisorQuota(null, "101", 6);
+
+        assertThat(sa.getMaxStudents()).isEqualTo(6);
+        verify(semesterAdvisorRepository).save(sa);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC120", method = "updateAdvisorQuota", type = Type.ABNORMAL,
+            precondition = "No semester is in progress",
+            input = "semesterId = null\n" +
+                    "teacherOrAdvisorId = \"101\" (lecturer Nguyễn Văn An)\n" +
+                    "maxStudents = 6",
+            exception = "Không tìm thấy giảng viên hướng dẫn")
+    void UTC120_updateAdvisorQuota_noSemesterInProgress_throwAppException() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+
+        assertAppError(() -> advisorService.updateAdvisorQuota(null, "101", 6), ErrorCode.ADVISOR_NOT_FOUND);
+        verify(semesterAdvisorRepository, never()).save(any(SemesterAdvisor.class));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC121", method = "updateAdvisorQuota", type = Type.NORMAL,
+            precondition = "Học kỳ 1 năm học 2025-2026 is in progress. Supervisor record of TS. Nguyễn Văn An (limit 5) is identified by its public identifier",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "teacherOrAdvisorId = public identifier of the supervisor record\n" +
+                    "maxStudents = 6",
+            returns = "The supervisor record is found by its public identifier and the limit becomes 6 students")
+    void UTC121_updateAdvisorQuota_byAdvisorPublicId_updateLimit() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+        Semester sem = semester(SemesterStatus.ONGOING);
+        stubSemester(sem);
+        SemesterAdvisor sa = advisor(501L, sem, teacherAn("SUPERVISOR"), 5);
+        UUID publicId = UUID.randomUUID();
+        given(semesterAdvisorRepository.findByPublicId(publicId)).willReturn(Optional.of(sa));
+        given(semesterAdvisorRepository.save(any(SemesterAdvisor.class))).willAnswer(inv -> inv.getArgument(0));
+
+        advisorService.updateAdvisorQuota("10", publicId.toString(), 6);
+
+        assertThat(sa.getMaxStudents()).isEqualTo(6);
+        verify(teacherRepository, never()).findByPublicId(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC122", method = "updateAdvisorQuota", type = Type.NORMAL,
+            precondition = "Học kỳ 1 năm học 2025-2026 is in progress. Supervisor TS. Nguyễn Văn An (limit 5) is identified by the lecturer's public identifier",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "teacherOrAdvisorId = public identifier of lecturer Nguyễn Văn An\n" +
+                    "maxStudents = 6",
+            returns = "The supervisor record of Nguyễn Văn An in the semester is found and the limit becomes 6 students")
+    void UTC122_updateAdvisorQuota_byTeacherPublicId_updateLimit() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+        Semester sem = semester(SemesterStatus.ONGOING);
+        stubSemester(sem);
+        Teacher an = teacherAn("SUPERVISOR");
+        SemesterAdvisor sa = advisor(501L, sem, an, 5);
+        given(teacherRepository.findByPublicId(an.getPublicId())).willReturn(Optional.of(an));
+        given(semesterAdvisorRepository.findBySemesterIdAndTeacherId(10L, 101L)).willReturn(Optional.of(sa));
+        given(semesterAdvisorRepository.save(any(SemesterAdvisor.class))).willAnswer(inv -> inv.getArgument(0));
+
+        advisorService.updateAdvisorQuota("10", an.getPublicId().toString(), 6);
+
+        assertThat(sa.getMaxStudents()).isEqualTo(6);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC123", method = "updateAdvisorQuota", type = Type.NORMAL,
+            precondition = "Học kỳ 1 năm học 2025-2026 is in progress. Supervisor TS. Nguyễn Văn An (teacher code GV001) has a limit of 5 students",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "teacherOrAdvisorId = \"GV001\"\n" +
+                    "maxStudents = 6",
+            returns = "The lecturer is found by teacher code GV001 and the limit becomes 6 students")
+    void UTC123_updateAdvisorQuota_byTeacherCode_updateLimit() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+        Semester sem = semester(SemesterStatus.ONGOING);
+        stubSemester(sem);
+        Teacher an = teacherAn("SUPERVISOR");
+        SemesterAdvisor sa = advisor(501L, sem, an, 5);
+        given(teacherRepository.findByTeacherCode("GV001")).willReturn(Optional.of(an));
+        given(semesterAdvisorRepository.findBySemesterIdAndTeacherId(10L, 101L)).willReturn(Optional.of(sa));
+        given(semesterAdvisorRepository.save(any(SemesterAdvisor.class))).willAnswer(inv -> inv.getArgument(0));
+
+        advisorService.updateAdvisorQuota("10", "GV001", 6);
+
+        assertThat(sa.getMaxStudents()).isEqualTo(6);
+        verify(teacherRepository, never()).findByEmail(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC124", method = "updateAdvisorQuota", type = Type.ABNORMAL,
+            precondition = "Học kỳ 1 năm học 2025-2026 is in progress. No lecturer has the teacher code or e-mail \"khong.co@tlu.edu.vn\"",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "teacherOrAdvisorId = \"khong.co@tlu.edu.vn\"\n" +
+                    "maxStudents = 6",
+            exception = "Không tìm thấy giảng viên hướng dẫn")
+    void UTC124_updateAdvisorQuota_unknownEmail_throwAppException() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+        stubSemester(semester(SemesterStatus.ONGOING));
+
+        assertAppError(() -> advisorService.updateAdvisorQuota("10", "khong.co@tlu.edu.vn", 6), ErrorCode.ADVISOR_NOT_FOUND);
+        verify(teacherRepository).findByEmail("khong.co@tlu.edu.vn");
+        verify(semesterAdvisorRepository, never()).save(any(SemesterAdvisor.class));
+    }
+
+    // removeAdvisorById(String advisorId)
+    @Test
+    @UnitTestCase(id = "UTC125", method = "removeAdvisorById", type = Type.ABNORMAL,
+            input = "advisorId = \"   \"",
+            exception = "Yêu cầu không hợp lệ")
+    void UTC125_removeAdvisorById_blankId_throwAppException() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+
+        assertAppError(() -> advisorService.removeAdvisorById("   "), ErrorCode.INVALID_REQUEST);
+        verify(semesterAdvisorRepository, never()).delete(any(SemesterAdvisor.class));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC126", method = "removeAdvisorById", type = Type.ABNORMAL,
+            precondition = "Supervisor record 501 of lecturer Nguyễn Văn An is not linked to any semester",
+            input = "advisorId = \"501\"",
+            exception = "Không tìm thấy học kỳ yêu cầu")
+    void UTC126_removeAdvisorById_recordWithoutSemester_throwAppException() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+        given(semesterAdvisorRepository.findById(501L)).willReturn(Optional.of(advisor(501L, null, teacherAn("SUPERVISOR"), 5)));
+
+        assertAppError(() -> advisorService.removeAdvisorById("501"), ErrorCode.SEMESTER_NOT_FOUND);
+        verify(semesterAdvisorRepository, never()).delete(any(SemesterAdvisor.class));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC127", method = "removeAdvisorById", type = Type.BOUNDARY,
+            precondition = "Supervisor record 501 of lecturer Nguyễn Văn An belongs to Học kỳ 1 năm học 2025-2026 (in progress); the lecturer has no student and his account has no role list. The role Giáo viên does not exist in the system yet",
+            input = "advisorId = \"501\"",
+            returns = "Record 501 is removed; the role Giáo viên is created and given to Nguyễn Văn An")
+    void UTC127_removeAdvisorById_accountWithoutRoles_createLecturerRole() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+        Teacher an = teacherAn();
+        an.getAccount().setRoles(null);
+        SemesterAdvisor sa = advisor(501L, semester(SemesterStatus.ONGOING), an, 5);
+        given(semesterAdvisorRepository.findById(501L)).willReturn(Optional.of(sa));
+        given(roleRepository.findById("LECTURER")).willReturn(Optional.empty());
+        given(roleRepository.save(any(Role.class))).willAnswer(inv -> inv.getArgument(0));
+
+        advisorService.removeAdvisorById("501");
+
+        verify(semesterAdvisorRepository).delete(sa);
+        assertThat(roleNames(an.getAccount())).containsExactly("LECTURER");
+        verify(accountRepository).save(an.getAccount());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC128", method = "updateAdvisorQuota", type = Type.ABNORMAL,
+            precondition = "Học kỳ 1 năm học 2025-2026 is in progress. The given public identifier belongs to no supervisor record, no lecturer, no teacher code and no e-mail",
+            input = "semesterId = Học kỳ 1 năm học 2025-2026\n" +
+                    "teacherOrAdvisorId = unknown public identifier\n" +
+                    "maxStudents = 6",
+            exception = "Giảng viên chưa được phân công làm giáo viên hướng dẫn trong kỳ này")
+    void UTC128_updateAdvisorQuota_unknownPublicId_throwAppException() {
+        given(authenticationService.getAccountInfo()).willReturn(admin());
+        stubSemester(semester(SemesterStatus.ONGOING));
+        String unknown = UUID.randomUUID().toString();
+
+        assertThatThrownBy(() -> advisorService.updateAdvisorQuota("10", unknown, 6))
+                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.ADVISOR_NOT_FOUND);
+        verify(teacherRepository).findByTeacherCode(unknown);
+        verify(teacherRepository).findByEmail(unknown);
+        verify(semesterAdvisorRepository, never()).save(any(SemesterAdvisor.class));
     }
 }

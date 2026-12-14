@@ -30,6 +30,8 @@ public class CouncilGradingItemResponse {
     DefenseStatus defenseStatus;
 
     Integer slotOrder;
+    // Ca bảo vệ chứa sinh viên (null = chưa xếp ca)
+    UUID sessionPublicId;
     LocalDateTime defenseStartTime;
     LocalDateTime defenseEndTime;
     String room;

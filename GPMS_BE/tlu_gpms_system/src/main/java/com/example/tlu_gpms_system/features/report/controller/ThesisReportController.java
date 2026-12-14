@@ -1,6 +1,7 @@
 package com.example.tlu_gpms_system.features.report.controller;
 
 import com.example.tlu_gpms_system.common.dto.APIResponse;
+import com.example.tlu_gpms_system.features.report.dto.response.PlagiarismPrecheckResponse;
 import com.example.tlu_gpms_system.features.report.dto.response.ThesisFinalReportResponse;
 import com.example.tlu_gpms_system.features.report.dto.response.ThesisProgressReportResponse;
 import com.example.tlu_gpms_system.features.report.entity.FinalReportStatus;
@@ -68,6 +69,21 @@ public class ThesisReportController {
         return APIResponse.<Void>builder()
                 .code(1000)
                 .message("Thẩm định báo cáo Final thành công")
+                .build();
+    }
+
+    /**
+     * GVHD chính vừa chọn file báo cáo kiểm tra trùng lặp: đọc file và đối chiếu Mã sinh viên trước khi Lưu.
+     * Chỉ đọc, không lưu. studentIdStatus = UNVERIFIED -> FE hiện cảnh báo vàng, không chặn GVHD.
+     */
+    @PostMapping(value = "/report/{publicId}/plagiarism-precheck", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public APIResponse<PlagiarismPrecheckResponse> precheckPlagiarismReport(
+            @PathVariable UUID publicId,
+            @RequestPart(name = "plagiarismFile", required = false) MultipartFile plagiarismFile
+    ) {
+        return APIResponse.<PlagiarismPrecheckResponse>builder()
+                .code(1000)
+                .data(thesisReportService.precheckPlagiarismReport(publicId, plagiarismFile))
                 .build();
     }
 

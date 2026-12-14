@@ -82,15 +82,16 @@ export function formatDefenseDateRange(startStr?: string | null, endStr?: string
   return s || e || 'Chưa xếp ngày'
 }
 
-/** Suy ra trạng thái mốc THANH_LAP_HOI_DONG từ ngày bắt đầu/kết thúc (giống cách BE kiểm tra) */
+/**
+ * Suy ra trạng thái mốc THANH_LAP_HOI_DONG (giống cách BE kiểm tra):
+ * không kiểm tra giờ bắt đầu; chỉ đóng khi có giờ kết thúc và đã quá giờ đó.
+ */
 export function resolveMilestoneState(
-  startDate?: string | null,
+  _startDate?: string | null,
   endDate?: string | null,
   now: Date = new Date(),
 ): FormationMilestoneState {
-  if (!startDate || !endDate) return 'NOT_CONFIGURED'
-  if (now < new Date(startDate)) return 'NOT_STARTED'
-  if (now > new Date(endDate)) return 'CLOSED'
+  if (endDate && now > new Date(endDate)) return 'CLOSED'
   return 'OPEN'
 }
 

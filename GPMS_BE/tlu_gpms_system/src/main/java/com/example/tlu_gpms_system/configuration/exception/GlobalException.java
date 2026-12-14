@@ -10,6 +10,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
@@ -113,6 +114,12 @@ public class GlobalException {
     @ExceptionHandler(value = MissingServletRequestPartException.class)
     public ResponseEntity<APIResponse> missingRequestPart(MissingServletRequestPartException exception) {
         return appException(new AppException(ErrorCode.FILE_EMPTY));
+    }
+
+    // Thiếu tham số query bắt buộc (@RequestParam)
+    @ExceptionHandler(value = MissingServletRequestParameterException.class)
+    public ResponseEntity<APIResponse> missingRequestParameter(MissingServletRequestParameterException exception) {
+        return appException(new AppException(ErrorCode.INVALID_REQUEST));
     }
 
     // Tham số query sai kiểu: majorId không phải UUID, status ngoài

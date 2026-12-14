@@ -5,7 +5,9 @@ import {
   DefenseEventDetailDialog,
   type ScheduleEvent,
 } from '../components/DefenseEventDetailDialog'
+import { DefenseSemesterFilter } from '../components/DefenseSemesterFilter'
 import { useDefenseCalendar } from '../hooks/useDefenseCalendar'
+import { useDefenseSemesterFilter } from '../hooks/useDefenseSemesterFilter'
 import { extractMeetingUrl, startOfWeek, toDateIso } from '../utils/defenseCalendar'
 
 const DAY_NAMES = ['THỨ 2', 'THỨ 3', 'THỨ 4', 'THỨ 5', 'THỨ 6', 'THỨ 7', 'CN']
@@ -22,7 +24,13 @@ function ddmm(d: Date): string {
 export const ThesisDefensePage: React.FC = () => {
   // Thời điểm mở trang (lấy 1 lần) làm mốc "hôm nay"
   const [today] = useState(() => new Date())
-  const { events, isPending, isError } = useDefenseCalendar(today)
+  const semesterFilter = useDefenseSemesterFilter()
+  const semesterReady = !semesterFilter.semestersLoading
+  const { events, isPending, isError } = useDefenseCalendar(
+    today,
+    semesterFilter.selectedSemesterId || undefined,
+    semesterReady,
+  )
   const [selectedEvent, setSelectedEvent] = useState<ScheduleEvent | null>(null)
   // null = chưa tự chọn tuần: mở tuần có lịch sắp tới gần nhất (không có thì tuần hiện tại)
   const [weekOffset, setWeekOffset] = useState<number | null>(null)
@@ -50,57 +58,72 @@ export const ThesisDefensePage: React.FC = () => {
   const todayIso = toDateIso(today)
 
   return (
-    <div className="max-w-[1520px] w-full mx-auto space-y-4">
-      <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden">
-        {/* Điều hướng tuần */}
-        <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setWeekOffset(offset - 1)}
-              className="w-8 h-8 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center text-slate-600 transition cursor-pointer"
-              title="Tuần trước"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="text-sm font-bold text-slate-800">
-              Tuần: {ddmm(weekStart)} – {ddmm(weekEnd)}/{weekEnd.getFullYear()}
+    <div className="w-full space-y-3">
+      {/* Điều hướng tuần & bộ lọc học kỳ (đặt trực tiếp trên nền trang giống TBM) */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
+          <DefenseSemesterFilter
+            filter={{
+              ...semesterFilter,
+              // Đổi học kỳ thì quay về tuần có lịch gần nhất của học kỳ đó
+              setSelectedSemesterId: (id) => {
+                setWeekOffset(null)
+                semesterFilter.setSelectedSemesterId(id)
+              },
+              handleAcademicYearChange: (year) => {
+                setWeekOffset(null)
+                semesterFilter.handleAcademicYearChange(year)
+              },
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => setWeekOffset(offset - 1)}
+            className="w-8 h-8 hover:bg-slate-200/70 flex items-center justify-center text-slate-600 hover:text-slate-900 transition cursor-pointer"
+            title="Tuần trước"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <span className="text-[13px] font-bold text-slate-800">
+            Tuần: {ddmm(weekStart)} – {ddmm(weekEnd)}/{weekEnd.getFullYear()}
+          </span>
+          <button
+            type="button"
+            onClick={() => setWeekOffset(offset + 1)}
+            className="w-8 h-8 hover:bg-slate-200/70 flex items-center justify-center text-slate-600 hover:text-slate-900 transition cursor-pointer"
+            title="Tuần sau"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+          {!isPending && (
+            <span className="text-xs text-slate-500 ml-1">
+              {weekCount} lịch trong tuần · tổng {events.length} lịch
             </span>
-            <button
-              type="button"
-              onClick={() => setWeekOffset(offset + 1)}
-              className="w-8 h-8 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center text-slate-600 transition cursor-pointer"
-              title="Tuần sau"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-            {!isPending && (
-              <span className="text-xs text-slate-500 ml-1">
-                {weekCount} lịch trong tuần · tổng {events.length} lịch
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            {defaultOffset !== 0 && (
-              <button
-                type="button"
-                onClick={() => setWeekOffset(defaultOffset)}
-                className="h-8.5 px-3.5 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#1565C0] font-bold text-xs transition cursor-pointer inline-flex items-center gap-1.5"
-              >
-                <CalendarSearch className="w-3.5 h-3.5" />
-                Lịch sắp tới gần nhất
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setWeekOffset(0)}
-              className="h-8.5 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[#1565C0] font-bold text-xs transition cursor-pointer shadow-2xs"
-            >
-              Tuần này ({ddmm(today)})
-            </button>
-          </div>
+          )}
         </div>
+
+        <div className="flex items-center gap-2">
+          {defaultOffset !== 0 && (
+            <button
+              type="button"
+              onClick={() => setWeekOffset(defaultOffset)}
+              className="h-9 px-3.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#1565C0] font-semibold text-[13px] transition cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <CalendarSearch className="w-4 h-4" />
+              Lịch sắp tới gần nhất
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setWeekOffset(0)}
+            className="h-9 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#1565C0] font-semibold text-[13px] transition cursor-pointer"
+          >
+            Tuần này ({ddmm(today)})
+          </button>
+        </div>
+      </div>
+
+      <div className="bg-white border border-slate-200/90 rounded-xl shadow-xs overflow-hidden">
 
         {isError && (
           <div className="m-4 bg-rose-50 border border-rose-200 text-rose-700 text-xs p-4 rounded-xl">

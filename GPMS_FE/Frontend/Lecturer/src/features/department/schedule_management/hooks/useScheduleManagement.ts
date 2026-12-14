@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import type { ScheduleEventItem, SchedulePhase } from '../types';
 import { scheduleService } from '../services/schedule.service';
 import { toast } from '@/shared/components/feedback/toast.store';
+import { canLeaveEndBlank, planSave, previousEndOf, suggestedStart, toMinute, type SavePlan } from '../utils/scheduleChain';
 
 /**
  * Định dạng ngày giờ chuẩn: HHhmm dd/mm/yyyy (ví dụ: 14h30 07/11/2026)
@@ -56,6 +57,29 @@ const toDisplayDay = (val: string) => {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : val;
 };
 
+// Dòng mô tả từng mốc bị kéo theo (giá trị cũ -> mới)
+function describeAffected(plan: SavePlan): string[] {
+  const text = (value: string) => formatDisplayDate(value) || 'chưa nhập';
+  return plan.changes.slice(1).map((change) => {
+    const parts = [`bắt đầu ${text(change.item.rawStart)} → ${text(change.rawStart)}`];
+    if (change.rawEnd !== change.item.rawEnd) {
+      parts.push(`kết thúc ${formatDisplayDate(change.item.rawEnd) || 'trống'} → ${text(change.rawEnd)}`);
+    }
+    return `"${change.item.name}": ${parts.join('; ')}`;
+  });
+}
+
+// Qua giờ kết thúc mốc này thì BE khóa chấm điểm hướng dẫn
+const ADVISOR_LOCK_CODE = 'TO_CHUC_HOI_DONG_BAO_VE';
+
+/** Lần lưu này dời giờ kết thúc đã qua sang tương lai: điểm hướng dẫn đang khóa sẽ mở lại tới giờ trả về */
+function reopenedGradingEnd(plan: SavePlan): string {
+  const change = plan.changes.find((c) => c.item.code === ADVISOR_LOCK_CODE);
+  if (!change?.item.rawEnd || !change.rawEnd) return '';
+  const now = getTodayDateString();
+  return toMinute(change.item.rawEnd) < now && toMinute(change.rawEnd) >= now ? change.rawEnd : '';
+}
+
 export const useScheduleManagement = (
   selectedSemesterId: string,
   // Khoảng ngày của học kỳ (yyyy-MM-dd): BE chặn mốc nằm ngoài khoảng này (lỗi 3183)
@@ -79,6 +103,9 @@ export const useScheduleManagement = (
     rawEnd: string;
     startDisplay: string;
     endDisplay: string;
+    plan: SavePlan;
+    /** Giờ kết thúc mới người dùng nhập cho các mốc bị dời */
+    newEnds: Record<string, string>;
   } | null>(null);
 
   // Tải danh sách mốc thời hạn từ API Database
@@ -180,71 +207,43 @@ export const useScheduleManagement = (
   // Mở modal xác nhận trước khi lưu
   const handleOpenConfirm = (item: ScheduleEventItem) => {
     const edit = editedEvents.get(item.id);
-    const rawStart = edit ? edit.rawStart : item.rawStart;
+    // Chưa nhập giờ bắt đầu thì dùng giờ tự điền từ mốc trước
+    const rawStart = edit?.rawStart || item.rawStart || suggestedStart(events, item.id);
     const rawEnd = edit ? edit.rawEnd : item.rawEnd;
 
-    // 1. Kiểm tra không được để trống
-    if (!rawStart || !rawEnd) {
-      toast.error('Vui lòng nhập đầy đủ Thời gian bắt đầu và Thời gian kết thúc!');
+    // 1. Có giờ bắt đầu (và giờ kết thúc nếu bắt buộc), kết thúc sau bắt đầu, không bắt đầu trước khi mốc trước kết thúc
+    const result = planSave(events, item.id, rawStart, rawEnd);
+    if ('error' in result) {
+      if (result.error.kind === 'missing') {
+        toast.error(
+          canLeaveEndBlank(events, item.id)
+            ? 'Vui lòng nhập Thời gian bắt đầu!'
+            : 'Vui lòng nhập đầy đủ Thời gian bắt đầu và Thời gian kết thúc!'
+        );
+      } else if (result.error.kind === 'order') {
+        toast.error('Thời gian kết thúc phải diễn ra sau thời gian bắt đầu!');
+      } else if (result.error.previous) {
+        toast.error(
+          `Thời gian bắt đầu không được sớm hơn thời gian kết thúc của "${result.error.previous.name}" (${formatDisplayDate(result.error.previous.rawEnd)})!`
+        );
+      }
       return;
     }
 
-    const startDate = new Date(rawStart);
-    const endDate = new Date(rawEnd);
-
-    // 2. Kiểm tra bắt đầu phải trước kết thúc
-    if (startDate >= endDate) {
-      toast.error('Thời gian kết thúc phải diễn ra sau thời gian bắt đầu!');
-      return;
-    }
-
-    // 2b. Mốc phải nằm trong khoảng ngày của học kỳ (so theo ngày, giống BE)
+    // 2. Mốc phải nằm trong khoảng ngày của học kỳ (so theo ngày, giống BE)
     // BE trả ngày học kỳ dạng dd-MM-yyyy → đổi về yyyy-MM-dd mới so sánh chuỗi được với ngày của mốc
     const semStart = toIsoDay(semesterRange?.startDate);
     const semEnd = toIsoDay(semesterRange?.endDate);
     const startDay = rawStart.slice(0, 10);
     const endDay = rawEnd.slice(0, 10);
-    if ((semStart && startDay < semStart) || (semEnd && endDay > semEnd)) {
+    if (
+      (semStart && startDay < semStart) ||
+      (semEnd && (startDay > semEnd || endDay > semEnd))
+    ) {
       toast.error(
         `Thời gian của mốc phải nằm trong thời gian học kỳ (${semStart ? toDisplayDay(semStart) : '…'} – ${semEnd ? toDisplayDay(semEnd) : '…'})!`
       );
       return;
-    }
-
-    // 3. RÀNG BUỘC TIẾN ĐỘ TUẦN TỰ (Sequential Constraints)
-    const phaseEvents = events.filter((e) => e.phase === item.phase);
-    const itemIndex = phaseEvents.findIndex((e) => e.id === item.id);
-
-    // Kiểm tra với sự kiện liền trước
-    if (itemIndex > 0) {
-      const prevItem = phaseEvents[itemIndex - 1];
-      const prevEdit = editedEvents.get(prevItem.id);
-      const prevRawEnd = prevEdit ? prevEdit.rawEnd : prevItem.rawEnd;
-      if (prevRawEnd) {
-        const prevEndDate = new Date(prevRawEnd);
-        if (startDate < prevEndDate) {
-          toast.error(
-            `Thời gian bắt đầu phải sau thời gian kết thúc của "${prevItem.name}" (${formatDisplayDate(prevRawEnd)})!`
-          );
-          return;
-        }
-      }
-    }
-
-    // Kiểm tra với sự kiện liền sau
-    if (itemIndex < phaseEvents.length - 1) {
-      const nextItem = phaseEvents[itemIndex + 1];
-      const nextEdit = editedEvents.get(nextItem.id);
-      const nextRawStart = nextEdit ? nextEdit.rawStart : nextItem.rawStart;
-      if (nextRawStart) {
-        const nextStartDate = new Date(nextRawStart);
-        if (endDate > nextStartDate) {
-          toast.error(
-            `Thời gian kết thúc phải trước thời gian bắt đầu của "${nextItem.name}" (${formatDisplayDate(nextRawStart)})!`
-          );
-          return;
-        }
-      }
     }
 
     setPendingConfirm({
@@ -252,9 +251,44 @@ export const useScheduleManagement = (
       rawStart,
       rawEnd,
       startDisplay: formatDisplayDate(rawStart),
-      endDisplay: formatDisplayDate(rawEnd),
+      endDisplay: formatDisplayDate(rawEnd) || 'Chưa có hạn cuối',
+      plan: result.plan,
+      newEnds: {},
     });
   };
+
+  // Nhập giờ kết thúc mới cho 1 mốc bị dời: tính lại, có thể kéo theo mốc sau nữa
+  const handleNewEndChange = (eventId: string, value: string) => {
+    setPendingConfirm((current) => {
+      if (!current) return current;
+      const newEnds = { ...current.newEnds, [eventId]: value };
+      const result = planSave(events, current.item.id, current.rawStart, current.rawEnd, newEnds);
+      return 'plan' in result ? { ...current, plan: result.plan, newEnds } : current;
+    });
+  };
+
+  // Thông tin hiển thị trong hộp xác nhận, kèm lỗi của từng ô giờ kết thúc mới
+  const semesterLastDay = toIsoDay(semesterRange?.endDate);
+  const requiredEnds = (pendingConfirm?.plan.requiredEnds ?? []).map((required) => {
+    let error = '';
+    if (!required.value) {
+      error = 'Vui lòng nhập giờ kết thúc mới';
+    } else if (toMinute(required.value) <= toMinute(required.rawStart)) {
+      error = 'Giờ kết thúc phải sau giờ bắt đầu mới';
+    } else if (semesterLastDay && required.value.slice(0, 10) > semesterLastDay) {
+      error = `Giờ kết thúc phải nằm trong học kỳ (đến ${toDisplayDay(semesterLastDay)})`;
+    }
+    return {
+      id: required.item.id,
+      name: required.item.name,
+      startDisplay: formatDisplayDate(required.rawStart),
+      value: required.value,
+      error,
+    };
+  });
+  const canSaveConfirm = Boolean(pendingConfirm?.plan.complete) && requiredEnds.every((r) => !r.error);
+  const gradingReopenUntil = pendingConfirm ? reopenedGradingEnd(pendingConfirm.plan) : '';
+  const affectedLines = pendingConfirm ? describeAffected(pendingConfirm.plan) : [];
 
   // Chuẩn hóa chuỗi thời gian gửi lên Backend (đảm bảo đúng định dạng ISO không bị lệch giờ)
   const formatPayloadDate = (val: string) => {
@@ -265,25 +299,28 @@ export const useScheduleManagement = (
 
   // Xác nhận lưu mốc từ Modal vào Database (bảng semester_deadlines)
   const handleExecuteSave = async () => {
-    if (!pendingConfirm || !selectedSemesterId) return;
+    if (!pendingConfirm || !selectedSemesterId || !canSaveConfirm) return;
 
     setSaving(true);
     try {
       await scheduleService.updateDeadlines({
         semesterId: selectedSemesterId,
-        deadlines: [
-          {
-            deadlineId: pendingConfirm.item.deadlineId,
-            templateId: pendingConfirm.item.templateId,
-            startDate: formatPayloadDate(pendingConfirm.rawStart),
-            endDate: formatPayloadDate(pendingConfirm.rawEnd),
-          },
-        ],
+        // Mốc đang lưu và mốc bị ảnh hưởng đi chung 1 request để BE lưu cùng transaction
+        deadlines: pendingConfirm.plan.changes.map((change, index) => ({
+          deadlineId: change.item.deadlineId,
+          templateId: change.item.templateId,
+          startDate: formatPayloadDate(change.rawStart),
+          endDate: formatPayloadDate(change.rawEnd) || null,
+          // Mốc bị kéo theo đang gia hạn thì giữ nguyên trạng thái gia hạn
+          ...(index > 0 && change.item.status === 'EXTENDED'
+            ? { status: change.item.status }
+            : {}),
+        })),
       });
 
       toast.success(`Đã lưu mốc thời gian: "${pendingConfirm.item.name}"`);
-      // Xóa trạng thái edit của dòng này
-      handleResetRow(pendingConfirm.item.id);
+      // Xóa trạng thái edit của các dòng vừa lưu
+      pendingConfirm.plan.changes.forEach((change) => handleResetRow(change.item.id));
       setPendingConfirm(null);
       await fetchSchedule();
     } catch (err: unknown) {
@@ -297,7 +334,13 @@ export const useScheduleManagement = (
   // Danh sách hiển thị theo tab hiện tại: Hiển thị đầy đủ tất cả các mốc khởi tạo từ template
   // Những mốc chưa set ngày sẽ hiển thị ô trống (--/--/----), chỉ mốc nào set rồi mới hiện ngày
   const currentEvents = useMemo(() => {
-    return events.filter((e) => e.phase === currentPhase);
+    return events
+      .filter((e) => e.phase === currentPhase)
+      .map((e) => ({
+        ...e,
+        suggestedStart: suggestedStart(events, e.id),
+        previousEnd: previousEndOf(events, e.id)?.rawEnd ?? '',
+      }));
   }, [events, currentPhase]);
 
   // Đếm số lượng mốc trong từng giai đoạn
@@ -323,6 +366,11 @@ export const useScheduleManagement = (
     handleDateChange,
     handleResetRow,
     handleOpenConfirm,
+    handleNewEndChange,
+    requiredEnds,
+    canSaveConfirm,
+    gradingReopenUntil: formatDisplayDate(gradingReopenUntil),
+    affectedLines,
     handleExecuteSave,
     fetchSchedule,
   };

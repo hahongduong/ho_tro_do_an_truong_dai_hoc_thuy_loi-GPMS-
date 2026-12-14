@@ -73,6 +73,7 @@ const sheet = (over: Partial<AdvisorGradeSheet> = {}): AdvisorGradeSheet => ({
   totalCriteria: 2,
   totalScore: null,
   advisorScore: null,
+  passScore: 5.5,
   submittedAt: null,
   updatedAt: '2026-11-17T10:00:00',
   deadline,
@@ -109,7 +110,7 @@ describe('AdvisorGradingDialog', () => {
     renderDialog()
 
     const c1 = await screen.findByLabelText('Điểm Chuyên cần')
-    expect(c1).toHaveValue('8')
+    expect(c1).toHaveValue('8') // ô điểm là input text (popup bật textInput để tự báo lỗi chữ cái) — cũ: input number (bảng điểm dùng chung)
     // 8 * 40% = 3.2
     expect(screen.getByTestId('advisor-grade-score')).toHaveTextContent('3.2')
 
@@ -134,6 +135,15 @@ describe('AdvisorGradingDialog', () => {
     expect(serviceMock.saveDraft).not.toHaveBeenCalled()
   })
 
+  it('nhập chữ cái vào ô điểm → báo "Điểm không được nhập chữ cái", không gọi lưu nháp', async () => {
+    serviceMock.getSheet.mockResolvedValue(sheet())
+    renderDialog()
+    await userEvent.type(await screen.findByLabelText('Điểm Nội dung'), 'a')
+    expect(screen.getByText('Điểm không được nhập chữ cái')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }))
+    expect(serviceMock.saveDraft).not.toHaveBeenCalled()
+  })
+
   it('lưu nháp gửi đủ mọi tiêu chí', async () => {
     serviceMock.getSheet.mockResolvedValue(sheet())
     serviceMock.saveDraft.mockResolvedValue(undefined)
@@ -149,6 +159,8 @@ describe('AdvisorGradingDialog', () => {
         ],
       }),
     )
+    // Chỉ báo bằng toast (ở hook), không hiện thêm dòng thông báo trong popup
+    expect(screen.queryByText('Đã lưu nháp phiếu chấm.')).not.toBeInTheDocument()
   })
 
   it('nộp phiếu thiếu điểm / nhận xét → chặn ở FE, không gọi C5', async () => {
@@ -189,12 +201,44 @@ describe('AdvisorGradingDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Xác nhận nộp' }))
 
     await waitFor(() => expect(serviceMock.submit).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText(/^Đã nộp phiếu chấm\. Bạn vẫn sửa được đến/)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Nộp lại' })).toBeInTheDocument()
+    // Chỉ báo bằng toast (ở hook), không hiện thêm dòng thông báo trong popup
+    expect(screen.queryByText(/^Đã nộp phiếu chấm/)).not.toBeInTheDocument()
     expect(screen.getByLabelText('Điểm Chuyên cần')).toBeEnabled()
     expect(screen.queryByRole('button', { name: 'Nộp phiếu' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Lưu nháp' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Nộp lại' })).toBeInTheDocument()
     expect(screen.getByText('Điểm chính thức')).toBeInTheDocument()
+  })
+
+  it('điểm tạm tính dưới 5.5 → cảnh báo đỏ, vẫn lưu nháp được; xác nhận nộp báo trượt đồ án', async () => {
+    serviceMock.getSheet.mockResolvedValue(sheet())
+    serviceMock.saveDraft.mockResolvedValue(undefined)
+    renderDialog()
+    // 8 * 40% + 1 * 60% = 3.8 < 5.5
+    await userEvent.type(await screen.findByLabelText('Điểm Nội dung'), '1')
+    expect(screen.getByRole('alert')).toHaveTextContent(/Điểm hướng dẫn dưới 5\.5/)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }))
+    await waitFor(() => expect(serviceMock.saveDraft).toHaveBeenCalledTimes(1))
+
+    await userEvent.type(screen.getByLabelText(/Nhận xét chung/), 'Chưa đạt')
+    await userEvent.click(screen.getByRole('button', { name: 'Nộp phiếu' }))
+    expect(screen.getAllByText(/sinh viên sẽ bị trượt đồ án/).length).toBeGreaterThanOrEqual(2)
+    expect(screen.queryByText(/Bạn vẫn sửa được đến/)).not.toBeInTheDocument()
+    expect(serviceMock.submit).not.toHaveBeenCalled()
+  })
+
+  it('điểm tạm tính từ 5.5 trở lên hoặc chưa chấm đủ tiêu chí → không cảnh báo', async () => {
+    serviceMock.getSheet.mockResolvedValue(sheet())
+    renderDialog()
+    // Mới chấm 1/2 tiêu chí: chưa cảnh báo dù điểm tạm tính 3.2
+    await screen.findByLabelText('Điểm Chuyên cần')
+    expect(screen.queryByText(/Điểm hướng dẫn dưới 5\.5/)).not.toBeInTheDocument()
+    // 3.2 + 4 * 60% = 5.6
+    await userEvent.type(screen.getByLabelText('Điểm Nội dung'), '4')
+    expect(screen.getByTestId('advisor-grade-score')).toHaveTextContent('5.6')
+    expect(screen.queryByText(/Điểm hướng dẫn dưới 5\.5/)).not.toBeInTheDocument()
   })
 
   it('phiếu đã nộp chưa khóa → sửa điểm rồi "Nộp lại"', async () => {
@@ -233,7 +277,9 @@ describe('AdvisorGradingDialog', () => {
         ],
       }),
     )
-    expect(await screen.findByText(/^Đã cập nhật điểm hướng dẫn\./)).toBeInTheDocument()
+    // Chỉ báo bằng toast (ở hook), không hiện thêm dòng thông báo trong popup
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Xác nhận nộp lại' })).not.toBeInTheDocument())
+    expect(screen.queryByText(/^Đã cập nhật điểm hướng dẫn/)).not.toBeInTheDocument()
   })
 
   it('C4 lỗi khóa chấm (3168) → hiện lỗi trong popup, không toast.error', async () => {

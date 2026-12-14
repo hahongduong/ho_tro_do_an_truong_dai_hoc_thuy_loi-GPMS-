@@ -6,6 +6,7 @@ import com.example.tlu_gpms_system.features.defense.entity.DefenseCouncilMember;
 import com.example.tlu_gpms_system.features.defense.entity.ExaminerAssignment;
 import com.example.tlu_gpms_system.features.defense.enums.DefenseScoreGroup;
 import com.example.tlu_gpms_system.features.grade_capstone.entity.EvaluationSheet;
+import com.example.tlu_gpms_system.features.grade_capstone.entity.EvaluationSheetStatus;
 
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,14 @@ public record DefenseScoreSnapshot(DefenseAssignment assignment,
                                    DefenseScoreCalculator.Outcome outcome,
                                    Map<Long, DefenseScoreCalculator.ScoreCheck> checkBySheetId,
                                    Map<Long, DefenseScoreGroup> groupBySheetId) {
+
+    // Giảng viên là GVPB của sinh viên này và chưa nộp phiếu phản biện: chưa được xem điểm của người khác
+    public boolean isExaminerPendingSubmit(Long teacherId) {
+        boolean isExaminer = examiners.stream()
+                .anyMatch(ea -> ea.getCouncilMember().getTeacher().getId().equals(teacherId));
+        EvaluationSheet sheet = examinerSheetByTeacherId.get(teacherId);
+        return isExaminer && (sheet == null || sheet.getStatus() != EvaluationSheetStatus.SUBMITTED);
+    }
 
     // Đủ 5/5 thành viên Hội đồng đã nộp phiếu
     public boolean allCouncilSubmitted() {

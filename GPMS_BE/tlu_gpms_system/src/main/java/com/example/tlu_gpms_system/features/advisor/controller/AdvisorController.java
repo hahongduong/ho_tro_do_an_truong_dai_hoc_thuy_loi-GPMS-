@@ -109,9 +109,10 @@ public class AdvisorController {
             @RequestParam(name = "semesterId", required = false) String paramSemesterId,
             @RequestBody @Valid AssignAdvisorsRequest request
     ) {
+        // @RequestBody bắt buộc nên request luôn khác null (thiếu body -> 400 trước khi vào method)
         String semesterId = pathSemesterId != null
                 ? pathSemesterId
-                : (paramSemesterId != null ? paramSemesterId : (request != null ? request.getSemesterId() : null));
+                : (paramSemesterId != null ? paramSemesterId : request.getSemesterId());
         advisorService.assignAdvisors(semesterId, request);
         return APIResponse.<Void>builder()
                 .code(1000)
@@ -131,7 +132,8 @@ public class AdvisorController {
             @RequestBody(required = false) Map<String, Object> payload
     ) {
         String semesterId = pathSemesterId != null ? pathSemesterId : paramSemesterId;
-        if ((semesterId == null || semesterId.isBlank()) && payload != null && payload.containsKey("semesterId")) {
+        // Body {"semesterId": null} nghĩa là không chọn học kỳ -> giữ null để service dùng kỳ hiện tại (không đổi thành chuỗi "null")
+        if ((semesterId == null || semesterId.isBlank()) && payload != null && payload.get("semesterId") != null) {
             semesterId = String.valueOf(payload.get("semesterId"));
         }
         advisorAssignmentService.finalizeSupervisors(semesterId);

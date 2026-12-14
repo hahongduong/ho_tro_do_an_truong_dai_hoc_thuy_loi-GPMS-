@@ -13,11 +13,12 @@ const REFRESH_MS = 60 * 1000
 /**
  * Số việc đang chờ xử lý hiển thị trên menu, lấy từ API thật của học kỳ hiện tại.
  * Mục chưa có API đếm (bảo vệ) trả 0 nên không hiện huy hiệu.
+ * `active = false` (VD ADMIN xem màn TBM) → không gọi API, mọi huy hiệu = 0.
  */
-export function useLecturerNavBadges(): (key?: LecturerNavBadgeKey) => number {
-  const { data: semester } = useLecturerCurrentSemester()
+export function useLecturerNavBadges(active = true): (key?: LecturerNavBadgeKey) => number {
+  const { data: semester } = useLecturerCurrentSemester(active)
   const semesterId = semester?.publicId
-  const enabled = Boolean(semesterId)
+  const enabled = active && Boolean(semesterId)
 
   const requests = useQuery({
     queryKey: ['lecturer', 'nav-badge', 'supervisor-requests', semesterId],
@@ -40,9 +41,9 @@ export function useLecturerNavBadges(): (key?: LecturerNavBadgeKey) => number {
     retry: false,
   })
 
-  const outlines = useQuery({
-    queryKey: ['lecturer', 'nav-badge', 'outline', semesterId],
-    queryFn: () => outlineReviewService.getSupervisorList({ semesterId, status: 'PENDING' }),
+  const reviewOutlines = useQuery({
+    queryKey: ['lecturer', 'nav-badge', 'review-outline', semesterId],
+    queryFn: () => outlineReviewService.getReviewerList({ semesterId, status: 'PENDING' }),
     enabled,
     staleTime: REFRESH_MS,
     retry: false,
@@ -58,8 +59,8 @@ export function useLecturerNavBadges(): (key?: LecturerNavBadgeKey) => number {
 
   const supervisorRequests = requests.data?.counts.pending ?? 0
   const topicProposals = topics.data?.length ?? 0
-  const outlineCount = outlines.data?.length ?? 0
   const reportCount = reports.data?.length ?? 0
+  const reviewOutlineCount = reviewOutlines.data?.length ?? 0
 
   return (key) => {
     switch (key) {
@@ -67,14 +68,13 @@ export function useLecturerNavBadges(): (key?: LecturerNavBadgeKey) => number {
         return supervisorRequests
       case 'topicProposals':
         return topicProposals
-      case 'outlines':
-        return outlineCount
       case 'reports':
         return reportCount
+      case 'reviewOutlines':
+      case 'reviewGroup':
+        return reviewOutlineCount
       case 'topicAssignmentGroup':
-        return supervisorRequests + topicProposals + outlineCount
-      case 'thesisExecutionGroup':
-        return reportCount
+        return supervisorRequests + topicProposals + reportCount
       default:
         return 0
     }

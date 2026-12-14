@@ -12,7 +12,7 @@ import {
 import { roleLabels, useLogout, useMyInfo } from '@/features/auth'
 import { NotificationBell } from '@/features/notification'
 import { getInitials, getNavBreadcrumbs } from '@/shared/utils'
-import { departmentNavItems } from './departmentNav.config'
+import { departmentLecturerNavItems, departmentNavItems } from './departmentNav.config'
 
 interface DepartmentHeaderProps {
   onToggleSidebar?: () => void
@@ -49,7 +49,7 @@ export const DepartmentHeader: React.FC<DepartmentHeaderProps> = ({
   // Trang cá nhân không có trong menu sidebar → tự đặt nhãn
   const crumbs = location.pathname.startsWith('/department/profile')
     ? ['Thông tin cá nhân']
-    : getNavBreadcrumbs(departmentNavItems, location.pathname)
+    : getNavBreadcrumbs([...departmentNavItems, ...departmentLecturerNavItems], location.pathname)
   const displayName = user?.name ?? ''
   const displayTitle = roleLabels.HEAD_OF_MAJOR
 

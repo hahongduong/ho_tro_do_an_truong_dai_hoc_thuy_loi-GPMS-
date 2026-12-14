@@ -15,7 +15,7 @@ import { toast } from '@/shared/components/feedback/toast.store'
 import { semesterService } from '@/shared/services/semester.service'
 import type { ApiResponse } from '@/shared/types'
 import type { SemesterResponse } from '@/shared/types/semester.types'
-import { formatDate } from '@/shared/utils'
+import { formatDate, formatStudentDocumentDownloadName } from '@/shared/utils'
 import {
   downloadReportFile,
   formatReportDeadlineForReview,
@@ -124,6 +124,14 @@ export function useReviewFinalReport() {
       toast.success(actionLabel)
       return queryClient.invalidateQueries({ queryKey: reportCheckKeys.all })
     },
+  })
+}
+
+/** Đọc trước file kiểm tra trùng lặp để đối chiếu MSSV (không lưu, không làm mới danh sách) */
+export function usePrecheckPlagiarismReport() {
+  return useMutation({
+    mutationFn: ({ publicId, file }: { publicId: string; file: File }) =>
+      reportCheckService.precheckPlagiarismReport(publicId, file),
   })
 }
 
@@ -263,7 +271,7 @@ export function useReportCheck(semesterId?: string, enabled = true) {
     if (!item.reportFileUrl) return
     void downloadReportFile(
       item.reportFileUrl,
-      item.reportFileName || `${item.mssv}-bao-cao-final.pdf`,
+      formatStudentDocumentDownloadName(item.name, 'report', item.reportFileUrl),
     )
   }
 

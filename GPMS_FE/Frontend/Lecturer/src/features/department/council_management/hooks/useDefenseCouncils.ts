@@ -4,9 +4,9 @@ import { defenseCouncilApi } from '../services/defenseCouncilApi'
 import { resolveMilestoneState } from '../utils/councilFormatters'
 import type {
   FormationMilestone,
-  UpdateCommonDefenseDateRequest,
   CreateCouncilBatchRequest,
   UpdateCouncilLocationRequest,
+  UpdateCouncilTimeRequest,
   CandidateTeacherParams,
   UpdateCouncilMembersRequest,
   EligibleStudentParams,
@@ -45,8 +45,9 @@ export function useCreateCouncilBatch() {
 
   return useMutation({
     mutationFn: (data: CreateCouncilBatchRequest) => defenseCouncilApi.createBatch(data),
-    onSuccess: (_, variables) => {
-      toast.success(`Đã khởi tạo thành công ${variables.quantity} hội đồng bảo vệ!`)
+    onSuccess: (created) => {
+      // quantity là tổng số, BE chỉ tạo phần còn thiếu nên báo theo số hội đồng thực tạo
+      toast.success(`Đã khởi tạo thành công ${created.length} hội đồng bảo vệ!`)
       queryClient.invalidateQueries({
         queryKey: COUNCIL_QUERY_KEYS.all,
       })
@@ -74,6 +75,20 @@ export function useUpdateCouncilLocation() {
   })
 }
 
+/** Sửa ngày giờ bảo vệ của 1 hội đồng; lỗi do hộp sửa tự hiển thị */
+export function useUpdateCouncilTime() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ councilPublicId, data }: { councilPublicId: string; data: UpdateCouncilTimeRequest }) =>
+      defenseCouncilApi.updateTime(councilPublicId, data),
+    onSuccess: (council) => {
+      toast.success(`Đã cập nhật ngày giờ bảo vệ của ${council.code || 'hội đồng'}!`)
+      queryClient.invalidateQueries({ queryKey: COUNCIL_QUERY_KEYS.all })
+    },
+  })
+}
+
 /** Trạng thái mốc THANH_LAP_HOI_DONG của học kỳ (đang mở / chưa mở / đã đóng / chưa thiết lập) */
 export function useFormationMilestone(
   semesterId: number | string | undefined,
@@ -90,28 +105,15 @@ export function useFormationMilestone(
   if (!enabled || (enabled && isPending)) {
     return { state: 'LOADING', startDate: null, endDate: null }
   }
-  // Không đọc được mốc: coi như chưa thiết lập để chặn thao tác (BE vẫn là nơi quyết định cuối)
+  // Mốc chưa thiết lập / không đọc được mốc: không giới hạn thời gian, cho thao tác (BE vẫn là nơi quyết định cuối)
   if (isError || !data) {
-    return { state: 'NOT_CONFIGURED', startDate: null, endDate: null }
+    return { state: 'OPEN', startDate: null, endDate: null }
   }
   return {
     state: resolveMilestoneState(data.startDate, data.endDate),
     startDate: data.startDate,
     endDate: data.endDate,
   }
-}
-
-export function useUpdateCommonDefenseDate() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: (data: UpdateCommonDefenseDateRequest) =>
-      defenseCouncilApi.updateCommonDefenseDate(data),
-    onSuccess: () => {
-      toast.success('Đã cập nhật ngày bảo vệ chung của các hội đồng!')
-      queryClient.invalidateQueries({ queryKey: COUNCIL_QUERY_KEYS.all })
-    },
-  })
 }
 
 export function useDeleteCouncil() {

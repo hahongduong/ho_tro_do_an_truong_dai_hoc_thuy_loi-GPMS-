@@ -145,6 +145,20 @@ export interface ReviewFinalReportPayload {
   feedback?: string
 }
 
+/**
+ * Kết quả đối chiếu MSSV trong mục "Tên tài liệu" của file PDF kiểm tra trùng lặp
+ * - MATCHED: có đúng 1 MSSV và khớp sinh viên của đề tài
+ * - UNVERIFIED: không có MSSV hoặc có nhiều MSSV khác nhau → chỉ cảnh báo, không chặn
+ */
+export type StudentIdCheckStatus = 'MATCHED' | 'UNVERIFIED'
+
+/** Response của POST /report/{publicId}/plagiarism-precheck */
+export interface PlagiarismPrecheckResponse {
+  studentIdStatus: StudentIdCheckStatus
+  documentName: string | null
+  similarityScore: number | null
+}
+
 export const REPORT_REVIEW_ERROR_CODES = {
   VALIDATION_ERROR: 4000,
   FINAL_REPORT_DECISION_NULL: 4000,
@@ -154,7 +168,6 @@ export const REPORT_REVIEW_ERROR_CODES = {
   DOCUMENT_FILE_NAME_INVALID: 4000,
   PLAGIARISM_REPORT_FILE_REQUIRED: 4000,
   PLAGIARISM_SCORE_MISMATCH: 4000,
-  PLAGIARISM_REPORT_STUDENT_ID_NOT_FOUND: 4000,
   PLAGIARISM_REPORT_STUDENT_ID_MISMATCH: 4000,
   PLAGIARISM_REPORT_DATA_NOT_FOUND: 4000,
   PLAGIARISM_REPORT_INTERNAL_INCONSISTENCY: 4000,

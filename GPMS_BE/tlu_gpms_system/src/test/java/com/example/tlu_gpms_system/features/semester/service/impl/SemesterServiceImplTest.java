@@ -28,6 +28,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -45,6 +46,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -1288,5 +1291,86 @@ class SemesterServiceImplTest {
         List<Semester> result = semesterService.findOngoingSemesterEntities();
 
         assertThat(result).containsExactly(ongoing);
+    }
+
+    // ===== autoSyncSemesters: các khoảng thời gian trong năm (cố định ngày hôm nay) =====
+
+    // Chạy autoSyncSemesters với "hôm nay" cố định rồi trả về 2 học kỳ được lưu (hiện tại, tiếp theo)
+    private List<Semester> runAutoSyncOn(LocalDate fixedToday, SemesterConfig config) {
+        given(semesterConfigRepository.findFirstByOrderByIdAsc()).willReturn(Optional.of(config));
+        try (MockedStatic<LocalDate> mocked = mockStatic(LocalDate.class, CALLS_REAL_METHODS)) {
+            mocked.when(LocalDate::now).thenReturn(fixedToday);
+            semesterService.autoSyncSemesters();
+        }
+        verify(semesterRepository, times(2)).save(semesterCaptor.capture());
+        return semesterCaptor.getAllValues();
+    }
+
+    // autoSyncSemesters()
+    @Test
+    @UnitTestCase(id = "UTC063", method = "autoSyncSemesters", type = Type.NORMAL,
+            precondition = "Today is 15/01/2026. The system has no semester. Default time frame: term 1 from 01/08 to 31/01, term 2 from 01/02 to 31/07",
+            input = "N/A",
+            returns = "Two semesters are created: \"Học kỳ 1 năm học 2025-2026\" (01/08/2025 - 31/01/2026, status Đang diễn ra) because January still belongs to term 1 of the previous academic year, and \"Học kỳ 2 năm học 2025-2026\" (01/02/2026 - 31/07/2026, status Chưa bắt đầu)")
+    void UTC063_autoSyncSemesters_januaryStillTerm1_createPreviousYearTerm1() {
+        List<Semester> saved = runAutoSyncOn(LocalDate.of(2026, 1, 15), defaultConfig());
+
+        Semester current = saved.get(0);
+        assertThat(current.getName()).isEqualTo("Học kỳ 1 năm học 2025-2026");
+        assertThat(current.getAcademicYear()).isEqualTo("2025-2026");
+        assertThat(current.getStartDate()).isEqualTo(LocalDate.of(2025, 8, 1));
+        assertThat(current.getEndDate()).isEqualTo(LocalDate.of(2026, 1, 31));
+        assertThat(current.getStatus()).isEqualTo(SemesterStatus.ONGOING);
+        Semester next = saved.get(1);
+        assertThat(next.getName()).isEqualTo("Học kỳ 2 năm học 2025-2026");
+        assertThat(next.getStartDate()).isEqualTo(LocalDate.of(2026, 2, 1));
+        assertThat(next.getEndDate()).isEqualTo(LocalDate.of(2026, 7, 31));
+        assertThat(next.getStatus()).isEqualTo(SemesterStatus.UPCOMING);
+    }
+
+    // autoSyncSemesters()
+    @Test
+    @UnitTestCase(id = "UTC064", method = "autoSyncSemesters", type = Type.NORMAL,
+            precondition = "Today is 10/03/2026. The system has no semester. Default time frame: term 1 from 01/08 to 31/01, term 2 from 01/02 to 31/07",
+            input = "N/A",
+            returns = "Two semesters are created: \"Học kỳ 2 năm học 2025-2026\" (01/02/2026 - 31/07/2026, status Đang diễn ra) and the next \"Học kỳ 1 năm học 2026-2027\" (01/08/2026 - 31/01/2027, status Chưa bắt đầu)")
+    void UTC064_autoSyncSemesters_marchInTerm2_createTerm2AndNextTerm1() {
+        List<Semester> saved = runAutoSyncOn(LocalDate.of(2026, 3, 10), defaultConfig());
+
+        Semester current = saved.get(0);
+        assertThat(current.getName()).isEqualTo("Học kỳ 2 năm học 2025-2026");
+        assertThat(current.getTerm()).isEqualTo("Học kỳ 2");
+        assertThat(current.getStartDate()).isEqualTo(LocalDate.of(2026, 2, 1));
+        assertThat(current.getEndDate()).isEqualTo(LocalDate.of(2026, 7, 31));
+        assertThat(current.getStatus()).isEqualTo(SemesterStatus.ONGOING);
+        Semester next = saved.get(1);
+        assertThat(next.getName()).isEqualTo("Học kỳ 1 năm học 2026-2027");
+        assertThat(next.getAcademicYear()).isEqualTo("2026-2027");
+        assertThat(next.getStartDate()).isEqualTo(LocalDate.of(2026, 8, 1));
+        assertThat(next.getEndDate()).isEqualTo(LocalDate.of(2027, 1, 31));
+        assertThat(next.getStatus()).isEqualTo(SemesterStatus.UPCOMING);
+    }
+
+    // autoSyncSemesters()
+    @Test
+    @UnitTestCase(id = "UTC065", method = "autoSyncSemesters", type = Type.BOUNDARY,
+            precondition = "Today is 15/08/2026. The system has no semester. Time frame: term 1 from 01/09 to 31/01, term 2 from 01/02 to 31/07 (August is a break between the two academic years)",
+            input = "N/A",
+            returns = "The upcoming term 1 is prepared: \"Học kỳ 1 năm học 2026-2027\" (01/09/2026 - 31/01/2027, status Chưa bắt đầu) and \"Học kỳ 2 năm học 2026-2027\" (01/02/2027 - 31/07/2027, status Chưa bắt đầu)")
+    void UTC065_autoSyncSemesters_breakBeforeTerm1_prepareUpcomingTerm1() {
+        SemesterConfig config = SemesterConfig.builder().term1StartMonth(9).term1StartDay(1).term1EndMonth(1).term1EndDay(31)
+                .term2StartMonth(2).term2StartDay(1).term2EndMonth(7).term2EndDay(31).build();
+
+        List<Semester> saved = runAutoSyncOn(LocalDate.of(2026, 8, 15), config);
+
+        Semester current = saved.get(0);
+        assertThat(current.getName()).isEqualTo("Học kỳ 1 năm học 2026-2027");
+        assertThat(current.getStartDate()).isEqualTo(LocalDate.of(2026, 9, 1));
+        assertThat(current.getEndDate()).isEqualTo(LocalDate.of(2027, 1, 31));
+        assertThat(current.getStatus()).isEqualTo(SemesterStatus.UPCOMING);
+        Semester next = saved.get(1);
+        assertThat(next.getName()).isEqualTo("Học kỳ 2 năm học 2026-2027");
+        assertThat(next.getStartDate()).isEqualTo(LocalDate.of(2027, 2, 1));
+        assertThat(next.getEndDate()).isEqualTo(LocalDate.of(2027, 7, 31));
     }
 }

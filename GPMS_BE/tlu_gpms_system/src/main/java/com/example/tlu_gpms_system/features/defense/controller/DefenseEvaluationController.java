@@ -1,5 +1,7 @@
 package com.example.tlu_gpms_system.features.defense.controller;
 
+import com.example.tlu_gpms_system.features.defense.enums.DefenseScoreGroup;
+import com.example.tlu_gpms_system.features.defense.dto.response.DefenseGraderSheetResponse;
 import com.example.tlu_gpms_system.common.dto.APIResponse;
 import com.example.tlu_gpms_system.features.defense.dto.request.CouncilEvaluationRequest;
 import com.example.tlu_gpms_system.features.defense.dto.request.DefenseMinutesRequest;
@@ -124,6 +126,21 @@ public class DefenseEvaluationController {
                 .build();
     }
 
+    /**
+     * Phiếu đã nộp của người chấm có điểm trên bảng điểm (Chủ tịch / Thư ký xem thử khi điểm lệch). Chỉ đọc.
+     * group: ADVISOR | EXAMINER | COUNCIL; graderPublicId: mã giảng viên chấm lấy từ bảng điểm.
+     */
+    @GetMapping("/defense-assignment/{defenseAssignmentPublicId}/defense-score/sheet")
+    public APIResponse<DefenseGraderSheetResponse> getGraderSheet(
+            @PathVariable UUID defenseAssignmentPublicId,
+            @RequestParam DefenseScoreGroup group,
+            @RequestParam UUID graderPublicId) {
+        return APIResponse.<DefenseGraderSheetResponse>builder()
+                .code(1000)
+                .data(defenseEvaluationService.getGraderSheet(defenseAssignmentPublicId, group, graderPublicId))
+                .build();
+    }
+
     // ===================== Pha 2: biên bản bảo vệ =====================
 
     @GetMapping("/defense-assignment/{defenseAssignmentPublicId}/defense-minutes")
@@ -166,6 +183,18 @@ public class DefenseEvaluationController {
         return APIResponse.<Void>builder()
                 .code(1000)
                 .message("Mở lại biên bản bảo vệ thành công")
+                .build();
+    }
+
+    /**
+     * Chủ tịch / Thư ký bấm "Chốt ca": khóa chấm điểm Hội đồng của các sinh viên trong ca.
+     */
+    @PatchMapping("/defense-session/{sessionPublicId}/finalize")
+    public APIResponse<Void> finalizeDefenseSession(@PathVariable UUID sessionPublicId) {
+        defenseEvaluationService.finalizeDefenseSession(sessionPublicId);
+        return APIResponse.<Void>builder()
+                .code(1000)
+                .message("Chốt ca bảo vệ thành công")
                 .build();
     }
 

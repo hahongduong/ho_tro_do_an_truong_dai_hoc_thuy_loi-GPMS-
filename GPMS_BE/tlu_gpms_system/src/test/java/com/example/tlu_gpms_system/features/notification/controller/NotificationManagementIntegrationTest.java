@@ -152,8 +152,8 @@ class NotificationManagementIntegrationTest {
                 .andExpect(jsonPath("$.data", hasSize(2)))
                 .andExpect(jsonPath("$.data[*].message", hasItem(firstMessage)))
                 .andExpect(jsonPath("$.data[*].message", hasItem(secondMessage)))
-                .andExpect(jsonPath("$.data[0].read").value(false))
-                .andExpect(jsonPath("$.data[1].read").value(false));
+                .andExpect(jsonPath("$.data[0].isRead").value(false))
+                .andExpect(jsonPath("$.data[1].isRead").value(false));
 
         entityManager.flush();
         entityManager.clear();
@@ -174,7 +174,7 @@ class NotificationManagementIntegrationTest {
                 .andExpect(jsonPath("$.message").value("Lấy danh sách thông báo thành công"))
                 .andExpect(jsonPath("$.data", hasSize(1)))
                 .andExpect(jsonPath("$.data[0].message").value(unreadMessage))
-                .andExpect(jsonPath("$.data[0].read").value(false));
+                .andExpect(jsonPath("$.data[0].isRead").value(false));
 
         mockMvc.perform(get("/notification").param("isRead", "true").cookie(cookie))
                 .andExpect(status().isOk())
@@ -182,7 +182,7 @@ class NotificationManagementIntegrationTest {
                 .andExpect(jsonPath("$.message").value("Lấy danh sách thông báo thành công"))
                 .andExpect(jsonPath("$.data", hasSize(1)))
                 .andExpect(jsonPath("$.data[0].message").value(readMessage))
-                .andExpect(jsonPath("$.data[0].read").value(true));
+                .andExpect(jsonPath("$.data[0].isRead").value(true));
 
         entityManager.flush();
         entityManager.clear();

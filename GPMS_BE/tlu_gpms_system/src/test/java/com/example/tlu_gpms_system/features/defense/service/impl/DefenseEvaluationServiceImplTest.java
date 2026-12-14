@@ -1,5 +1,6 @@
 package com.example.tlu_gpms_system.features.defense.service.impl;
 
+import com.example.tlu_gpms_system.features.defense.enums.DefenseScoreGroup;
 import com.example.tlu_gpms_system.features.defense.service.RubricSheetFileService;
 import com.example.tlu_gpms_system.features.defense.service.DefenseLockService;
 import com.example.tlu_gpms_system.configuration.exception.AppException;
@@ -32,6 +33,8 @@ import com.example.tlu_gpms_system.features.defense.event.DefenseCompletedEvent;
 import com.example.tlu_gpms_system.features.defense.repository.DefenseAssignmentRepository;
 import com.example.tlu_gpms_system.features.defense.repository.DefenseCouncilRepository;
 import com.example.tlu_gpms_system.features.defense.repository.DefenseMinutesRepository;
+import com.example.tlu_gpms_system.features.defense.repository.ExaminerAssignmentRepository;
+import com.example.tlu_gpms_system.features.defense.entity.ExaminerAssignment;
 import com.example.tlu_gpms_system.features.defense.service.CouncilPermissionService;
 import com.example.tlu_gpms_system.features.defense.service.DefenseRevisionService;
 import com.example.tlu_gpms_system.features.defense.service.DefenseScoreSnapshotService;
@@ -101,6 +104,8 @@ class DefenseEvaluationServiceImplTest {
     @Mock DefenseAssignmentRepository assignmentRepository;
     @Mock DefenseCouncilRepository councilRepository;
     @Mock DefenseMinutesRepository minutesRepository;
+    @Mock ExaminerAssignmentRepository examinerAssignmentRepository;
+    @Mock com.example.tlu_gpms_system.features.defense.repository.DefenseSessionRepository sessionRepository;
     @Mock AccountQueryService accountQueryService;
     @Mock AuthenticationService authenticationService;
     @Mock EvaluationSheetManageService evaluationSheetService;
@@ -163,6 +168,23 @@ class DefenseEvaluationServiceImplTest {
     private DefenseAssignment assignment(Long id, ThesisTopic t, DefenseStatus status, Integer slot) {
         return DefenseAssignment.builder().id(id).council(council).thesisTopic(t).defenseStatus(status)
                 .slotOrder(slot).room("P301").build();
+    }
+
+    /** Gắn sinh viên vào ca "Ca 1" bắt đầu lúc start (giờ của sinh viên lấy theo ca) */
+    private void inSession(LocalDateTime start) {
+        assignment.setDefenseSession(com.example.tlu_gpms_system.features.defense.entity.DefenseSession.builder()
+                .id(31L).council(council).name("Ca 1")
+                .sessionDate(start.toLocalDate()).startTime(start.toLocalTime())
+                .endTime(start.toLocalTime().plusMinutes(45)).build());
+        assignment.setDefenseStartTime(start);
+        assignment.setDefenseEndTime(start.plusMinutes(45));
+    }
+
+    /** Ca bảo vệ chứa sinh viên đã bắt đầu (1 giờ trước): chấm Hội đồng đang mở */
+    private LocalDateTime slotStarted() {
+        LocalDateTime start = LocalDateTime.now().minusHours(1).withSecond(0).withNano(0);
+        inSession(start);
+        return start;
     }
 
     private void stubMe() {
@@ -398,7 +420,7 @@ class DefenseEvaluationServiceImplTest {
 
     @Test
     @UnitTestCase(id = "UTC008", method = "getCouncilEvaluation", type = Type.ABNORMAL,
-            precondition = PRE_OK + ". The semester has no council grading rubric configured",
+            precondition = PRE_OK + ". The defense session containing the student has started. The semester has no council grading rubric configured",
             input = IN_ASSIGN,
             exception = MSG_NO_TEMPLATE)
     void UTC008_getCouncilEvaluation_noTemplate_throwAppException() {
@@ -413,20 +435,17 @@ class DefenseEvaluationServiceImplTest {
 
     @Test
     @UnitTestCase(id = "UTC009", method = "getCouncilEvaluation", type = Type.NORMAL,
-            precondition = PRE_OK + ". The current lecturer has saved a sheet for the student. The grading period is open",
+            precondition = PRE_OK + ". The current lecturer has saved a sheet for the student. The defense session containing the student started 1 hour ago",
             input = IN_ASSIGN,
-            returns = "The grading form of student Phạm Văn Hùng (2251172001) is shown with the lecturer's role Thư ký, the council Hội đồng 1, the saved sheet, the grading period and the form can be edited")
+            returns = "The grading form of student Phạm Văn Hùng (2251172001) is shown with the lecturer's role Thư ký, the council Hội đồng 1, the saved sheet; grading is open from the session start time with no closing time (closes when the defense is completed) and the form can be edited")
     void UTC009_getCouncilEvaluation_normal_showEditableForm() {
+        LocalDateTime start = slotStarted();
         stubAssignment();
         stubMe();
         stubPermission(CouncilPermissionService.GRADE_COUNCIL);
         EvaluationSheet sheet = EvaluationSheet.builder().thesisTopic(topic).evaluator(me).build();
         EvaluationSheetDetailResponse detail = mock(EvaluationSheetDetailResponse.class);
         given(evaluationSheetService.findSheet(11L, 1L, EvaluationType.COUNCIL)).willReturn(Optional.of(sheet));
-        given(deadlineCheckService.getToChucHoiDongBaoVeDeadline(10L)).willReturn(Optional.of(
-                SemesterDeadline.builder().startDate(LocalDateTime.of(2026, 6, 1, 8, 0))
-                        .endDate(LocalDateTime.of(2026, 6, 30, 17, 0)).build()));
-        given(deadlineCheckService.isToChucHoiDongBaoVeOpen(10L)).willReturn(true);
         given(evaluationSheetService.getSheetDetail(template, sheet)).willReturn(detail);
 
         CouncilEvaluationResponse result = service.getCouncilEvaluation(assignment.getPublicId());
@@ -437,7 +456,8 @@ class DefenseEvaluationServiceImplTest {
         assertThat(result.getCouncilCode()).isEqualTo("HD01");
         assertThat(result.isEditable()).isTrue();
         assertThat(result.isGradingOpen()).isTrue();
-        assertThat(result.getGradingEndAt()).isEqualTo(LocalDateTime.of(2026, 6, 30, 17, 0));
+        assertThat(result.getGradingStartAt()).isEqualTo(start);
+        assertThat(result.getGradingEndAt()).isNull();
         assertThat(result.getSheet()).isSameAs(detail);
     }
 
@@ -548,26 +568,61 @@ class DefenseEvaluationServiceImplTest {
 
     @Test
     @UnitTestCase(id = "UTC016", method = "saveCouncilEvaluation", type = Type.ABNORMAL,
-            precondition = PRE_OK + ". The grading period for the council defense has ended",
+            precondition = PRE_OK + ". The student belongs to defense session \"Ca 1\" starting at 08:00 01/01/2099 (not started yet)",
             input = IN_SAVE_SUBMIT,
-            exception = "Thời hạn thực hiện đã kết thúc")
-    void UTC016_saveCouncilEvaluation_gradingPeriodEnded_throwAppException() {
+            exception = "Chỉ được chấm điểm Hội đồng từ giờ bắt đầu ca \"Ca 1\": 08:00 01/01/2099")
+    void UTC016_saveCouncilEvaluation_sessionNotStarted_throwAppException() {
+        inSession(LocalDateTime.of(2099, 1, 1, 8, 0));
         stubAssignment();
         stubMe();
         stubPermission(CouncilPermissionService.GRADE_COUNCIL);
-        doThrow(new AppException(ErrorCode.DEADLINE_EXPIRED)).when(deadlineCheckService).checkToChucHoiDongBaoVe(10L);
 
         assertAppError(() -> service.saveCouncilEvaluation(assignment.getPublicId(), saveRequest(true)),
-                ErrorCode.DEADLINE_EXPIRED, "Thời hạn thực hiện đã kết thúc");
+                ErrorCode.DEFENSE_GRADING_NOT_STARTED,
+                "Chỉ được chấm điểm Hội đồng từ giờ bắt đầu ca \"Ca 1\": 08:00 01/01/2099");
         verify(scoreSnapshotService, never()).recalculate(any());
     }
 
     @Test
+    @UnitTestCase(id = "UTC075", method = "saveCouncilEvaluation", type = Type.BOUNDARY,
+            precondition = PRE_OK + ". The student has a defense time that already started (old data) but does not belong to any defense session",
+            input = IN_SAVE_SUBMIT,
+            exception = "Sinh viên chưa được xếp ca bảo vệ")
+    void UTC075_saveCouncilEvaluation_timeWithoutSession_throwAppException() {
+        assignment.setDefenseStartTime(LocalDateTime.now().minusHours(1));
+        assignment.setDefenseEndTime(LocalDateTime.now());
+        stubAssignment();
+        stubMe();
+        stubPermission(CouncilPermissionService.GRADE_COUNCIL);
+
+        assertAppError(() -> service.saveCouncilEvaluation(assignment.getPublicId(), saveRequest(true)),
+                ErrorCode.DEFENSE_SLOT_NOT_SCHEDULED, "Sinh viên chưa được xếp ca bảo vệ");
+        verify(scoreSnapshotService, never()).recalculate(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC074", method = "saveCouncilEvaluation", type = Type.ABNORMAL,
+            precondition = "Council Hội đồng 1 is published. Student Phạm Văn Hùng passed the review but has not been given a defense slot yet (Đủ điều kiện bảo vệ)",
+            input = IN_SAVE_SUBMIT,
+            exception = "Sinh viên chưa được xếp ca bảo vệ")
+    void UTC074_saveCouncilEvaluation_notScheduled_throwAppException() {
+        assignment.setDefenseStatus(DefenseStatus.READY_FOR_DEFENSE);
+        stubAssignment();
+        stubMe();
+        stubPermission(CouncilPermissionService.GRADE_COUNCIL);
+
+        assertAppError(() -> service.saveCouncilEvaluation(assignment.getPublicId(), saveRequest(true)),
+                ErrorCode.DEFENSE_SLOT_NOT_SCHEDULED, "Sinh viên chưa được xếp ca bảo vệ");
+        verify(evaluationSheetService, never()).saveSheet(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    @Test
     @UnitTestCase(id = "UTC017", method = "saveCouncilEvaluation", type = Type.ABNORMAL,
-            precondition = PRE_OK + ". The semester has no council grading rubric configured",
+            precondition = PRE_OK + ". The defense session containing the student has started. The semester has no council grading rubric configured",
             input = IN_SAVE_SUBMIT,
             exception = MSG_NO_TEMPLATE)
     void UTC017_saveCouncilEvaluation_noTemplate_throwAppException() {
+        slotStarted();
         semester.setCouncilTemplate(null);
         stubAssignment();
         stubMe();
@@ -579,10 +634,11 @@ class DefenseEvaluationServiceImplTest {
 
     @Test
     @UnitTestCase(id = "UTC018", method = "saveCouncilEvaluation", type = Type.NORMAL,
-            precondition = PRE_OK + ". The grading period is open",
+            precondition = PRE_OK + ". The defense session containing the student has started",
             input = IN_SAVE_SUBMIT,
             returns = "The sheet of the current lecturer is submitted with the comment \"Bài làm tốt\" and the defense scores of the student are recalculated")
     void UTC018_saveCouncilEvaluation_submit_saveSheetAndRecalculate() {
+        slotStarted();
         stubAssignment();
         stubMe();
         stubPermission(CouncilPermissionService.GRADE_COUNCIL);
@@ -597,10 +653,11 @@ class DefenseEvaluationServiceImplTest {
 
     @Test
     @UnitTestCase(id = "UTC019", method = "saveCouncilEvaluation", type = Type.BOUNDARY,
-            precondition = PRE_OK + ". The grading period is open",
+            precondition = PRE_OK + ". The defense session containing the student has started",
             input = IN_ASSIGN + "\nreq = {criteriaScores: [], generalComment: \"Bài làm tốt\", submit: false}",
             returns = "The sheet of the current lecturer is saved as a draft (not submitted) and the defense scores of the student are recalculated")
     void UTC019_saveCouncilEvaluation_draft_saveSheetAsDraft() {
+        slotStarted();
         stubAssignment();
         stubMe();
         stubPermission(CouncilPermissionService.GRADE_COUNCIL);
@@ -798,22 +855,17 @@ class DefenseEvaluationServiceImplTest {
     }
 
     @Test
-    @UnitTestCase(id = "UTC032", method = "trialScore", type = Type.BOUNDARY,
-            precondition = "Council Hội đồng 1 is published. The current lecturer has the permission to view all council scores. Student Phạm Văn Hùng is supervised by TS. Nguyễn Văn An and co-supervised by PGS. Lê Minh Cường",
+    @UnitTestCase(id = "UTC032", method = "trialScore", type = Type.ABNORMAL,
+            precondition = "Council Hội đồng 1 is published. The current lecturer has the permission to view all council scores. Student Phạm Văn Hùng is supervised by TS. Nguyễn Văn An and co-supervised by PGS. Lê Minh Cường. " +
+                    "The co-supervisor does not grade, so only 1 supervisor score is expected",
             input = IN_ASSIGN + "\nrequest = {advisorScores: [8, 6], examinerScores: [7, 7], councilScores: [7, 8, 9]}",
-            returns = "The trial shows 2 supervisor scores with the supervisor score 7.0 (average of the two), council score 8.0 and final score 7.5, result passed")
-    void UTC032_trialScore_twoAdvisors_averageAdvisorScore() {
+            exception = MSG_TRIAL_INVALID)
+    void UTC032_trialScore_coAdvisorScoreSent_throwAppException() {
         topic.setCoLecturer(coAdvisor);
         prepareTrial();
 
-        DefenseScoreTrialResponse result = service.trialScore(assignment.getPublicId(),
-                trialRequest(bd("8", "6"), bd("7", "7"), bd("7", "8", "9")));
-
-        assertThat(result.getAdvisors()).hasSize(2);
-        assertThat(result.getAdvisorScore()).isEqualByComparingTo("7.0");
-        assertThat(result.getCouncilScore()).isEqualByComparingTo("8.0");
-        assertThat(result.getFinalScore()).isEqualByComparingTo("7.5");
-        assertThat(result.getResult()).isEqualTo(DefenseScoreResult.PASSED);
+        assertAppError(() -> service.trialScore(assignment.getPublicId(), trialRequest(bd("8", "6"), bd("7", "7"), bd("7", "8", "9"))),
+                ErrorCode.DEFENSE_TRIAL_SCORE_INVALID, MSG_TRIAL_INVALID);
     }
 
     // ===================== recalculateByTopicId =====================
@@ -1400,5 +1452,535 @@ class DefenseEvaluationServiceImplTest {
         verify(defenseRevisionService, never()).createRevision(any(), any());
         verify(thesisTopicService).save(topic);
         verify(eventPublisher).publishEvent(new DefenseCompletedEvent(21L, false));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC067", method = "getDefenseMinutes", type = Type.NORMAL,
+            precondition = PRE_OK + ". Examiner Lê Minh Cường has submitted the review sheet. Examiner TS. Nguyễn Văn An has questions in a draft sheet only",
+            input = IN_ASSIGN,
+            returns = "Only the 2 questions of the examiner Lê Minh Cường (PB 2) are returned; the draft questions of the other examiner are not shown")
+    void UTC067_getDefenseMinutes_onlySubmittedExaminerQuestions() {
+        stubAssignment();
+        stubMe();
+        stubPermission(CouncilPermissionService.VIEW_MINUTES);
+        given(minutesRepository.findByDefenseAssignmentId(21L)).willReturn(Optional.empty());
+        given(evaluationSheetService.findSubmittedSheets(11L, EvaluationType.EXAMINER))
+                .willReturn(List.of(EvaluationSheet.builder().evaluator(coAdvisor).build()));
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdWithTeacher(21L)).willReturn(List.of(
+                examinerAssignment(1, advisor, "Câu hỏi nháp 1", "Câu hỏi nháp 2"),
+                examinerAssignment(2, coAdvisor, "Kiến trúc hệ thống?", "Cách kiểm thử?")));
+
+        DefenseMinutesResponse result = service.getDefenseMinutes(assignment.getPublicId());
+
+        assertThat(result.getExaminerQuestions()).singleElement().satisfies(q -> {
+            assertThat(q.getExaminerOrder()).isEqualTo(2);
+            assertThat(q.getExaminerName()).isEqualTo("Lê Minh Cường");
+            assertThat(q.getQuestion1()).isEqualTo("Kiến trúc hệ thống?");
+            assertThat(q.getQuestion2()).isEqualTo("Cách kiểm thử?");
+        });
+    }
+
+    private ExaminerAssignment examinerAssignment(int order, Teacher examiner, String question1, String question2) {
+        return ExaminerAssignment.builder()
+                .defenseAssignment(assignment)
+                .councilMember(DefenseCouncilMember.builder().council(council).teacher(examiner).build())
+                .examinerOrder(order)
+                .question1(question1)
+                .question2(question2)
+                .build();
+    }
+
+    // ===================== getGraderSheet (xem thử phiếu điểm lệch) =====================
+
+    private DefenseCouncilMember graderMember(Long teacherId, String name) {
+        Teacher teacher = Teacher.builder().id(teacherId)
+                .account(Account.builder().id(300 + teacherId).firstName("Giảng viên").lastName(name).build()).build();
+        return DefenseCouncilMember.builder().council(council).teacher(teacher).role(CouncilMemberRole.COUNCIL_MEMBER).build();
+    }
+
+    private EvaluationSheet graderSheet(Teacher teacher, String total) {
+        return EvaluationSheet.builder().evaluator(teacher).status(EvaluationSheetStatus.SUBMITTED)
+                .totalScore(new BigDecimal(total)).template(template).build();
+    }
+
+    // 4 thành viên: người thứ 2 chưa nộp; GVHD và 2 GVPB đã nộp
+    private DefenseScoreSnapshot graderSnapshot(boolean allExaminersSubmitted) {
+        List<DefenseCouncilMember> members = List.of(graderMember(31L, "A"), graderMember(32L, "B"),
+                graderMember(33L, "C"), graderMember(34L, "D"));
+        Map<Long, EvaluationSheet> memberSheets = Map.of(
+                31L, graderSheet(members.get(0).getTeacher(), "8.45000"),
+                33L, graderSheet(members.get(2).getTeacher(), "6.50000"),
+                34L, graderSheet(members.get(3).getTeacher(), "8.20000"));
+        DefenseCouncilMember pb1 = graderMember(41L, "PB1");
+        DefenseCouncilMember pb2 = graderMember(42L, "PB2");
+        List<ExaminerAssignment> examiners = List.of(
+                ExaminerAssignment.builder().councilMember(pb1).examinerOrder(1).build(),
+                ExaminerAssignment.builder().councilMember(pb2).examinerOrder(2).build());
+        Map<Long, EvaluationSheet> examinerSheets = allExaminersSubmitted
+                ? Map.of(41L, graderSheet(pb1.getTeacher(), "7.00000"), 42L, graderSheet(pb2.getTeacher(), "9.00000"))
+                : Map.of(41L, graderSheet(pb1.getTeacher(), "7.00000"));
+        return new DefenseScoreSnapshot(assignment, List.of(advisor), Map.of(advisor.getId(), graderSheet(advisor, "8.00000")),
+                examiners, examinerSheets, members, memberSheets, 3, passedOutcome(), Map.of(), Map.of());
+    }
+
+    private UUID memberId(DefenseScoreSnapshot snapshot, int index) {
+        return snapshot.members().get(index).getTeacher().getPublicId();
+    }
+
+    private void stubGraderSheet(DefenseScoreSnapshot snapshot) {
+        stubAssignment();
+        stubMe();
+        stubPermission(CouncilPermissionService.VIEW_COUNCIL_FINAL_SCORES);
+        given(scoreSnapshotService.load(assignment)).willReturn(snapshot);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC068", method = "getGraderSheet", type = Type.NORMAL,
+            precondition = PRE_OK + ". The third council member scored 6.5; the second member has not submitted",
+            input = "group = COUNCIL, graderPublicId = third member",
+            returns = "The third member\'s sheet is shown with unrounded scores; the absent member is left out so the grader is the 2nd of 3 council scores. Nothing is saved")
+    void UTC068_getGraderSheet_councilMember_returnSheetAndTrialInput() {
+        DefenseScoreSnapshot snapshot = graderSnapshot(true);
+        stubGraderSheet(snapshot);
+        given(evaluationSheetService.getSheetDetail(eq(template), any()))
+                .willReturn(com.example.tlu_gpms_system.features.score_config.dto.response.EvaluationSheetDetailResponse
+                        .builder().groups(List.of()).build());
+
+        var result = service.getGraderSheet(assignment.getPublicId(), DefenseScoreGroup.COUNCIL,
+                memberId(snapshot, 2));
+
+        assertThat(result.getTeacherName()).isEqualTo("Giảng viên C");
+        assertThat(result.getTotalScore()).isEqualByComparingTo("6.5");
+        assertThat(result.getTrialInput().getCouncilScores())
+                .containsExactly(new BigDecimal("8.45000"), new BigDecimal("6.50000"), new BigDecimal("8.20000"));
+        assertThat(result.getTrialInput().getTargetIndex()).isEqualTo(1);
+        verify(scoreSnapshotService, never()).recalculate(any());
+        verify(assignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC069", method = "getGraderSheet", type = Type.BOUNDARY,
+            precondition = PRE_OK + ". The second examiner has not submitted",
+            input = "group = EXAMINER, graderPublicId = first examiner",
+            returns = "The first examiner\'s sheet is shown but there is not enough data to try scores")
+    void UTC069_getGraderSheet_notEnoughScores_noTrialInput() {
+        DefenseScoreSnapshot snapshot = graderSnapshot(false);
+        stubGraderSheet(snapshot);
+        given(evaluationSheetService.getSheetDetail(eq(template), any()))
+                .willReturn(com.example.tlu_gpms_system.features.score_config.dto.response.EvaluationSheetDetailResponse
+                        .builder().groups(List.of()).build());
+
+        var result = service.getGraderSheet(assignment.getPublicId(), DefenseScoreGroup.EXAMINER,
+                snapshot.examiners().get(0).getCouncilMember().getTeacher().getPublicId());
+
+        assertThat(result.getTeacherName()).isEqualTo("Giảng viên PB1");
+        assertThat(result.getTrialInput()).isNull();
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC070", method = "getGraderSheet", type = Type.ABNORMAL,
+            precondition = PRE_OK + ". The second council member has not submitted",
+            input = "group = COUNCIL, graderPublicId = second member",
+            exception = "Người chấm này chưa nộp phiếu hoặc không có trong bảng điểm của sinh viên")
+    void UTC070_getGraderSheet_notSubmitted_throwAppException() {
+        DefenseScoreSnapshot snapshot = graderSnapshot(true);
+        stubGraderSheet(snapshot);
+
+        assertThatThrownBy(() -> service.getGraderSheet(assignment.getPublicId(), DefenseScoreGroup.COUNCIL, memberId(snapshot, 1)))
+                .extracting("errorCode").isEqualTo(ErrorCode.DEFENSE_GRADER_SHEET_NOT_FOUND);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC071", method = "getGraderSheet", type = Type.ABNORMAL,
+            precondition = PRE_OK + ". The requested lecturer is a council member, not a supervisor",
+            input = "group = ADVISOR, graderPublicId = a lecturer who is not (or no longer) in that group",
+            exception = "Người chấm này chưa nộp phiếu hoặc không có trong bảng điểm của sinh viên")
+    void UTC071_getGraderSheet_graderNotInGroup_throwAppException() {
+        DefenseScoreSnapshot snapshot = graderSnapshot(true);
+        stubGraderSheet(snapshot);
+
+        assertThatThrownBy(() -> service.getGraderSheet(assignment.getPublicId(), DefenseScoreGroup.ADVISOR, memberId(snapshot, 0)))
+                .extracting("errorCode").isEqualTo(ErrorCode.DEFENSE_GRADER_SHEET_NOT_FOUND);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC072", method = "getGraderSheet", type = Type.ABNORMAL,
+            precondition = PRE_OK + ". The current lecturer is not allowed to see the council\'s final scores",
+            input = "group = COUNCIL, graderPublicId = first member",
+            exception = "The permission error is returned and no score is loaded")
+    void UTC072_getGraderSheet_noPermission_throwAppException() {
+        stubAssignment();
+        stubMe();
+        doThrow(new AppException(ErrorCode.FORBIDDEN)).when(councilPermissionService)
+                .requirePermission(council, me, CouncilPermissionService.VIEW_COUNCIL_FINAL_SCORES);
+
+        assertThatThrownBy(() -> service.getGraderSheet(assignment.getPublicId(), DefenseScoreGroup.COUNCIL, UUID.randomUUID()))
+                .extracting("errorCode").isEqualTo(ErrorCode.FORBIDDEN);
+
+        verify(scoreSnapshotService, never()).load(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC073", method = "getGraderSheet", type = Type.ABNORMAL,
+            precondition = PRE_OK + ". The current lecturer may see final scores but is a reviewer of this student and has not submitted the review sheet",
+            input = "group = ADVISOR, graderPublicId = the supervisor",
+            exception = "The reviewer must submit before seeing other sheets")
+    void UTC073_getGraderSheet_pendingReviewer_throwAppException() {
+        DefenseCouncilMember mine = DefenseCouncilMember.builder().council(council).teacher(me)
+                .role(CouncilMemberRole.CHAIRPERSON).build();
+        DefenseScoreSnapshot snapshot = new DefenseScoreSnapshot(assignment, List.of(advisor),
+                Map.of(advisor.getId(), graderSheet(advisor, "8.00000")),
+                List.of(ExaminerAssignment.builder().councilMember(mine).examinerOrder(1).build()), Map.of(),
+                List.of(), Map.of(), 0, passedOutcome(), Map.of(), Map.of());
+        stubGraderSheet(snapshot);
+
+        assertThatThrownBy(() -> service.getGraderSheet(assignment.getPublicId(), DefenseScoreGroup.ADVISOR,
+                advisor.getPublicId()))
+                .extracting("errorCode").isEqualTo(ErrorCode.FORBIDDEN);
+
+        verify(evaluationSheetService, never()).getSheetDetail(any(), any());
+    }
+
+    // ===================== exportCouncilEvaluation =====================
+
+    // exportCouncilEvaluation(UUID defenseAssignmentPublicId)
+    @Test
+    @UnitTestCase(id = "UTC076", method = "exportCouncilEvaluation", type = Type.NORMAL,
+            precondition = PRE_OK + ". The current lecturer has saved a council grading sheet for the student",
+            input = IN_ASSIGN,
+            returns = "The rubric summary file \"PhieuHoiDong.docx\" is generated from the semester council template and the lecturer's sheet, without examiner questions")
+    void UTC076_exportCouncilEvaluation_withSheet_renderFile() {
+        EvaluationSheet sheet = EvaluationSheet.builder().thesisTopic(topic).evaluator(me).build();
+        com.example.tlu_gpms_system.features.defense.service.helper.RubricSheetFile file =
+                new com.example.tlu_gpms_system.features.defense.service.helper.RubricSheetFile("PhieuHoiDong.docx", new byte[]{1});
+        stubAssignment();
+        stubMe();
+        stubPermission(CouncilPermissionService.GRADE_COUNCIL);
+        given(evaluationSheetService.findSheet(11L, 1L, EvaluationType.COUNCIL)).willReturn(Optional.of(sheet));
+        given(rubricSheetFileService.render(template, sheet, me, topic, null, null)).willReturn(file);
+
+        var result = service.exportCouncilEvaluation(assignment.getPublicId());
+
+        assertThat(result).isSameAs(file);
+        verify(rubricSheetFileService).render(eq(template), eq(sheet), eq(me), eq(topic), eq(null), eq(null));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC077", method = "exportCouncilEvaluation", type = Type.BOUNDARY,
+            precondition = PRE_OK + ". The current lecturer has not created a council grading sheet yet",
+            input = IN_ASSIGN,
+            returns = "A blank rubric summary file \"PhieuHoiDong.docx\" is generated without a sheet")
+    void UTC077_exportCouncilEvaluation_noSheet_renderBlankFile() {
+        com.example.tlu_gpms_system.features.defense.service.helper.RubricSheetFile file =
+                new com.example.tlu_gpms_system.features.defense.service.helper.RubricSheetFile("PhieuHoiDong.docx", new byte[]{1});
+        stubAssignment();
+        stubMe();
+        stubPermission(CouncilPermissionService.GRADE_COUNCIL);
+        given(evaluationSheetService.findSheet(11L, 1L, EvaluationType.COUNCIL)).willReturn(Optional.empty());
+        given(rubricSheetFileService.render(template, null, me, topic, null, null)).willReturn(file);
+
+        var result = service.exportCouncilEvaluation(assignment.getPublicId());
+
+        assertThat(result).isSameAs(file);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC078", method = "exportCouncilEvaluation", type = Type.ABNORMAL,
+            precondition = PRE_OK + ". The semester has no council grading rubric configured",
+            input = IN_ASSIGN,
+            exception = MSG_NO_TEMPLATE)
+    void UTC078_exportCouncilEvaluation_noTemplate_throwAppException() {
+        semester.setCouncilTemplate(null);
+        stubAssignment();
+        stubMe();
+        stubPermission(CouncilPermissionService.GRADE_COUNCIL);
+
+        assertAppError(() -> service.exportCouncilEvaluation(assignment.getPublicId()),
+                ErrorCode.COUNCIL_TEMPLATE_NOT_CONFIGURED, MSG_NO_TEMPLATE);
+        verify(rubricSheetFileService, never()).render(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC079", method = "exportCouncilEvaluation", type = Type.ABNORMAL,
+            precondition = "No student assignment matches the given identifier",
+            input = "defenseAssignmentPublicId = non-existent student assignment identifier",
+            exception = MSG_ASSIGN_NOT_FOUND)
+    void UTC079_exportCouncilEvaluation_assignmentNotFound_throwAppException() {
+        UUID missing = UUID.randomUUID();
+        given(assignmentRepository.findByPublicId(missing)).willReturn(Optional.empty());
+
+        assertAppError(() -> service.exportCouncilEvaluation(missing), ErrorCode.DEFENSE_ASSIGNMENT_NOT_FOUND, MSG_ASSIGN_NOT_FOUND);
+        verify(rubricSheetFileService, never()).render(any(), any(), any(), any(), any(), any());
+    }
+
+    // ===================== reopenDefenseMinutes =====================
+
+    // reopenDefenseMinutes(UUID defenseAssignmentPublicId)
+    @Test
+    @UnitTestCase(id = "UTC080", method = "reopenDefenseMinutes", type = Type.NORMAL,
+            precondition = PRE_OK + ". The secretary has finalized the minutes and the defense is not completed yet",
+            input = IN_ASSIGN,
+            returns = "The minutes return to draft and the finalized time is cleared so the secretary can edit them again")
+    void UTC080_reopenDefenseMinutes_finalized_backToDraft() {
+        DefenseMinutes m = filledMinutes(false, null);
+        m.setStatus(DefenseMinutesStatus.FINALIZED);
+        m.setFinalizedAt(LocalDateTime.of(2026, 12, 10, 10, 0));
+        prepareFinalize();
+        given(minutesRepository.findByDefenseAssignmentId(21L)).willReturn(Optional.of(m));
+
+        service.reopenDefenseMinutes(assignment.getPublicId());
+
+        verify(defenseLockService).lockAssignment(assignment.getPublicId());
+        assertThat(m.getStatus()).isEqualTo(DefenseMinutesStatus.DRAFT);
+        assertThat(m.getFinalizedAt()).isNull();
+        verify(minutesRepository).save(m);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC081", method = "reopenDefenseMinutes", type = Type.ABNORMAL,
+            precondition = PRE_OK + ". The minutes are still a draft",
+            input = IN_ASSIGN,
+            exception = "Chỉ mở lại được biên bản đã chốt")
+    void UTC081_reopenDefenseMinutes_draft_throwAppException() {
+        prepareFinalize();
+        given(minutesRepository.findByDefenseAssignmentId(21L)).willReturn(Optional.of(minutes(DefenseMinutesStatus.DRAFT)));
+
+        assertAppError(() -> service.reopenDefenseMinutes(assignment.getPublicId()),
+                ErrorCode.DEFENSE_MINUTES_NOT_REOPENABLE, "Chỉ mở lại được biên bản đã chốt");
+        verify(minutesRepository, never()).save(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC082", method = "reopenDefenseMinutes", type = Type.ABNORMAL,
+            precondition = PRE_OK + ". The secretary has not created any minutes",
+            input = IN_ASSIGN,
+            exception = MSG_MINUTES_NOT_FOUND)
+    void UTC082_reopenDefenseMinutes_noMinutes_throwAppException() {
+        prepareFinalize();
+        given(minutesRepository.findByDefenseAssignmentId(21L)).willReturn(Optional.empty());
+
+        assertAppError(() -> service.reopenDefenseMinutes(assignment.getPublicId()),
+                ErrorCode.DEFENSE_MINUTES_NOT_FOUND, MSG_MINUTES_NOT_FOUND);
+        verify(minutesRepository, never()).save(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC083", method = "reopenDefenseMinutes", type = Type.ABNORMAL,
+            precondition = "Council Hội đồng 1 is published. The defense of student Phạm Văn Hùng has already been completed. The current lecturer may update minutes",
+            input = IN_ASSIGN,
+            exception = MSG_NOT_ALLOWED)
+    void UTC083_reopenDefenseMinutes_defenseCompleted_throwAppException() {
+        assignment.setDefenseStatus(DefenseStatus.COMPLETED);
+        prepareFinalize();
+
+        assertAppError(() -> service.reopenDefenseMinutes(assignment.getPublicId()),
+                ErrorCode.DEFENSE_EVALUATION_NOT_ALLOWED, MSG_NOT_ALLOWED);
+        verify(minutesRepository, never()).save(any());
+    }
+
+    // ===================== completeDefense (bổ sung) =====================
+
+    private DefenseCouncilMember councilMember(Long teacherId, String first, String last) {
+        Account account = first == null ? null
+                : Account.builder().id(400 + teacherId).firstName(first).lastName(last).build();
+        return DefenseCouncilMember.builder().council(council).teacher(Teacher.builder().id(teacherId).account(account).build())
+                .role(CouncilMemberRole.COUNCIL_MEMBER).build();
+    }
+
+    private EvaluationSheet councilSheet(Teacher teacher, EvaluationSheetStatus status) {
+        return EvaluationSheet.builder().thesisTopic(topic).evaluator(teacher).status(status)
+                .totalScore(status == EvaluationSheetStatus.SUBMITTED ? new BigDecimal("8.0") : null).build();
+    }
+
+    /** 3 thành viên đã nộp, 1 thành viên đang để nháp (Giảng viên Bình hoặc giảng viên thiếu tài khoản), 1 chưa mở phiếu. */
+    private DefenseScoreSnapshot snapshotWithDraft(DefenseCouncilMember draftMember) {
+        List<DefenseCouncilMember> members = List.of(councilMember(31L, "Giảng viên", "An"),
+                councilMember(32L, "Giảng viên", "Hà"), councilMember(33L, "Giảng viên", "Lan"),
+                draftMember, councilMember(35L, "Giảng viên", "Tú"));
+        Map<Long, EvaluationSheet> sheets = Map.of(
+                31L, councilSheet(members.get(0).getTeacher(), EvaluationSheetStatus.SUBMITTED),
+                32L, councilSheet(members.get(1).getTeacher(), EvaluationSheetStatus.SUBMITTED),
+                33L, councilSheet(members.get(2).getTeacher(), EvaluationSheetStatus.SUBMITTED),
+                draftMember.getTeacher().getId(), councilSheet(draftMember.getTeacher(), EvaluationSheetStatus.DRAFT));
+        return new DefenseScoreSnapshot(assignment, List.of(), Map.of(), List.of(), Map.of(), members, sheets,
+                3, passedOutcome(), Map.of(), Map.of());
+    }
+
+    private void prepareCompleteWith(DefenseScoreSnapshot snapshot) {
+        stubMe();
+        stubAssignment();
+        stubPermission(CouncilPermissionService.COMPLETE_DEFENSE);
+        assignment.setDefenseStartTime(LocalDateTime.now().minusHours(1));
+        given(scoreSnapshotService.recalculate(assignment)).willReturn(snapshot);
+        stubThesisScore();
+        DefenseMinutes m = minutes(DefenseMinutesStatus.FINALIZED);
+        m.setRevisionRequired(false);
+        given(minutesRepository.findByDefenseAssignmentId(21L)).willReturn(Optional.of(m));
+    }
+
+    // completeDefense(UUID defenseAssignmentPublicId)
+    @Test
+    @UnitTestCase(id = "UTC084", method = "completeDefense", type = Type.ABNORMAL,
+            precondition = PRE_OK + ". The student's defense time has already started. 3 of 5 council members submitted, Giảng viên Bình still keeps a draft sheet; the scores give a passing result and the minutes are finalized",
+            input = IN_ASSIGN,
+            exception = "Còn thành viên đang để phiếu nháp: Giảng viên Bình. Xác nhận coi những người này vắng để hoàn tất")
+    void UTC084_completeDefense_memberWithDraftNotConfirmed_throwAppException() {
+        prepareCompleteWith(snapshotWithDraft(councilMember(34L, "Giảng viên", "Bình")));
+
+        assertAppError(() -> service.completeDefense(assignment.getPublicId()), ErrorCode.DEFENSE_COUNCIL_DRAFT_PENDING,
+                "Còn thành viên đang để phiếu nháp: Giảng viên Bình. Xác nhận coi những người này vắng để hoàn tất");
+        verify(assignmentRepository, never()).save(any());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    // completeDefense(UUID defenseAssignmentPublicId, boolean confirmAbsent)
+    @Test
+    @UnitTestCase(id = "UTC085", method = "completeDefense", type = Type.NORMAL,
+            precondition = PRE_OK + ". The student's defense time has already started. 3 of 5 council members submitted, one member whose account information is missing still keeps a draft sheet; the scores give a passing result, the minutes are finalized without revision. Another student of the council has not defended yet",
+            input = IN_ASSIGN + "\n" +
+                    "confirmAbsent = true",
+            returns = "The draft member is treated as absent and the defense is completed: the topic moves to the defense-completed stage and is marked completed; the council stays published; the result notification is sent without a revision")
+    void UTC085_completeDefense_confirmAbsent_completeDespiteDraft() {
+        prepareCompleteWith(snapshotWithDraft(councilMember(34L, null, null)));
+        DefenseAssignment waiting = assignment(22L, topic(12L, student(502L, "2251172002", "Ngô Thị", "Lan"), advisor,
+                ThesisStage.STAGE_5_REVIEW_PASSED), DefenseStatus.SCHEDULED, 2);
+        given(assignmentRepository.findAllByCouncilId(5L)).willReturn(List.of(assignment, waiting));
+
+        service.completeDefense(assignment.getPublicId(), true);
+
+        verify(defenseLockService).lockCouncilAndAssignment(assignment.getPublicId());
+        assertThat(assignment.getDefenseStatus()).isEqualTo(DefenseStatus.COMPLETED);
+        assertThat(assignment.getCompletedBy()).isSameAs(me);
+        assertThat(topic.getCurrentStage()).isEqualTo(ThesisStage.STAGE_6_DEFENSE_COMPLETED);
+        assertThat(topic.getStatus()).isEqualTo(TopicStatus.COMPLETED);
+        assertThat(council.getStatus()).isEqualTo(CouncilStatus.PUBLISHED);
+        verify(councilRepository, never()).save(any());
+        verify(eventPublisher).publishEvent(new DefenseCompletedEvent(21L, false));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC086", method = "completeDefense", type = Type.BOUNDARY,
+            precondition = PRE_OK + ". The student's defense time has already started. The score data has no council member list (3 sheets counted as submitted); the scores give a passing result and the minutes are finalized. Another student of the council has not defended yet",
+            input = IN_ASSIGN,
+            returns = "No draft member is found and the defense is completed: the topic is marked completed")
+    void UTC086_completeDefense_noMemberList_noDraftCheck() {
+        prepareCompleteWith(new DefenseScoreSnapshot(assignment, List.of(), Map.of(), List.of(), Map.of(), null, null,
+                3, passedOutcome(), Map.of(), Map.of()));
+        DefenseAssignment waiting = assignment(22L, topic(12L, student(502L, "2251172002", "Ngô Thị", "Lan"), advisor,
+                ThesisStage.STAGE_5_REVIEW_PASSED), DefenseStatus.SCHEDULED, 2);
+        given(assignmentRepository.findAllByCouncilId(5L)).willReturn(List.of(assignment, waiting));
+
+        service.completeDefense(assignment.getPublicId());
+
+        assertThat(assignment.getDefenseStatus()).isEqualTo(DefenseStatus.COMPLETED);
+        assertThat(topic.getStatus()).isEqualTo(TopicStatus.COMPLETED);
+        verify(eventPublisher).publishEvent(new DefenseCompletedEvent(21L, false));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC087", method = "completeDefense", type = Type.ABNORMAL,
+            precondition = PRE_OK + ". The student's defense time has already started. The score data is marked complete but has no council score and no final score; supervisor and examiner scores are recorded",
+            input = IN_ASSIGN,
+            exception = MSG_SCORE_INCOMPLETE)
+    void UTC087_completeDefense_completeOutcomeWithoutScores_throwAppException() {
+        DefenseScoreCalculator.Outcome noScore = new DefenseScoreCalculator.Outcome(true, List.of(), List.of(), List.of(),
+                null, null, DefenseScoreResult.PENDING);
+        prepareComplete(noScore, 5);
+        stubThesisScore();
+
+        assertAppError(() -> service.completeDefense(assignment.getPublicId()), ErrorCode.DEFENSE_SCORE_INCOMPLETE, MSG_SCORE_INCOMPLETE);
+        verify(minutesRepository, never()).findByDefenseAssignmentId(any());
+        verify(assignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC088", method = "completeDefense", type = Type.ABNORMAL,
+            precondition = "Council Hội đồng 1 of the major Kỹ thuật phần mềm is published. Student Phạm Văn Hùng (2251172001), supervised by TS. Nguyễn Văn An, has passed the review and is in progress but has no defense slot yet. The current lecturer Trần Văn Minh is a member of the council with the needed permission" + ". The defense organization milestone of the semester starts at 07:30 10/01/2099",
+            input = IN_ASSIGN,
+            exception = "Chỉ được hoàn tất bảo vệ từ 07:30 10/01/2099")
+    void UTC088_completeDefense_noSlotBeforeMilestone_throwAppException() {
+        assignment.setDefenseStatus(DefenseStatus.READY_FOR_DEFENSE);
+        assignment.setSlotOrder(null);
+        stubMe();
+        stubAssignment();
+        stubPermission(CouncilPermissionService.COMPLETE_DEFENSE);
+        given(deadlineCheckService.getToChucHoiDongBaoVeDeadline(10L)).willReturn(Optional.of(
+                SemesterDeadline.builder().startDate(LocalDateTime.of(2099, 1, 10, 7, 30))
+                        .endDate(LocalDateTime.of(2099, 1, 31, 23, 59)).build()));
+
+        assertAppError(() -> service.completeDefense(assignment.getPublicId()), ErrorCode.DEFENSE_COMPLETE_TOO_EARLY,
+                "Chỉ được hoàn tất bảo vệ từ 07:30 10/01/2099");
+        verify(scoreSnapshotService, never()).recalculate(any());
+        verify(assignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC089", method = "completeDefense", type = Type.ABNORMAL,
+            precondition = "Council Hội đồng 1 of the major Kỹ thuật phần mềm is published. Student Phạm Văn Hùng (2251172001), supervised by TS. Nguyễn Văn An, has passed the review and is in progress but has no defense slot yet. The current lecturer Trần Văn Minh is a member of the council with the needed permission" + ". The semester has no defense organization milestone",
+            input = IN_ASSIGN,
+            exception = "Chưa thiết lập mốc 'Thời gian tổ chức Hội đồng chấm bảo vệ ĐATN' cho học kỳ của Hội đồng")
+    void UTC089_completeDefense_noSlotNoMilestone_throwAppException() {
+        assignment.setDefenseStatus(DefenseStatus.READY_FOR_DEFENSE);
+        stubMe();
+        stubAssignment();
+        stubPermission(CouncilPermissionService.COMPLETE_DEFENSE);
+        given(deadlineCheckService.getToChucHoiDongBaoVeDeadline(10L)).willReturn(Optional.empty());
+
+        assertAppError(() -> service.completeDefense(assignment.getPublicId()), ErrorCode.DEADLINE_NOT_CONFIGURED,
+                "Chưa thiết lập mốc 'Thời gian tổ chức Hội đồng chấm bảo vệ ĐATN' cho học kỳ của Hội đồng");
+        verify(scoreSnapshotService, never()).recalculate(any());
+    }
+
+    // ===================== getGraderSheet (bổ sung) =====================
+
+    private void stubSheetDetail() {
+        given(evaluationSheetService.getSheetDetail(eq(template), any()))
+                .willReturn(com.example.tlu_gpms_system.features.score_config.dto.response.EvaluationSheetDetailResponse
+                        .builder().groups(List.of()).build());
+    }
+
+    // getGraderSheet(UUID defenseAssignmentPublicId, DefenseScoreGroup group, UUID graderPublicId)
+    @Test
+    @UnitTestCase(id = "UTC090", method = "getGraderSheet", type = Type.NORMAL,
+            precondition = PRE_OK + ". The supervisor TS. Nguyễn Văn An scored 8.0, both examiners and 3 of 4 council members submitted",
+            input = "defenseAssignmentPublicId = student Phạm Văn Hùng in Hội đồng 1\n" +
+                    "group = ADVISOR\n" +
+                    "graderPublicId = supervisor Nguyễn Văn An",
+            returns = "The supervisor's sheet (total 8.0) is shown with trial data: supervisor score [8.0], examiner scores [7.0, 9.0], 3 council scores; the supervisor is the 1st score of his group")
+    void UTC090_getGraderSheet_advisor_returnTrialInputForAdvisor() {
+        DefenseScoreSnapshot snapshot = graderSnapshot(true);
+        stubGraderSheet(snapshot);
+        stubSheetDetail();
+
+        var result = service.getGraderSheet(assignment.getPublicId(), DefenseScoreGroup.ADVISOR, advisor.getPublicId());
+
+        assertThat(result.getTeacherName()).isEqualTo("Nguyễn Văn An");
+        assertThat(result.getStudentName()).isEqualTo("Phạm Văn Hùng");
+        assertThat(result.getTotalScore()).isEqualByComparingTo("8.0");
+        assertThat(result.getTrialInput().getAdvisorScores()).containsExactly(new BigDecimal("8.00000"));
+        assertThat(result.getTrialInput().getExaminerScores())
+                .containsExactly(new BigDecimal("7.00000"), new BigDecimal("9.00000"));
+        assertThat(result.getTrialInput().getCouncilScores()).hasSize(3);
+        assertThat(result.getTrialInput().getTargetIndex()).isEqualTo(0);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC091", method = "getGraderSheet", type = Type.NORMAL,
+            precondition = PRE_OK + ". The supervisor, both examiners (PB1 7.0, PB2 9.0) and 3 of 4 council members submitted",
+            input = "defenseAssignmentPublicId = student Phạm Văn Hùng in Hội đồng 1\n" +
+                    "group = EXAMINER\n" +
+                    "graderPublicId = second examiner Giảng viên PB2",
+            returns = "The second examiner's sheet (total 9.0) is shown with trial data; the grader is the 2nd score of the examiner group")
+    void UTC091_getGraderSheet_secondExaminer_returnTrialInputForExaminer() {
+        DefenseScoreSnapshot snapshot = graderSnapshot(true);
+        stubGraderSheet(snapshot);
+        stubSheetDetail();
+
+        var result = service.getGraderSheet(assignment.getPublicId(), DefenseScoreGroup.EXAMINER,
+                snapshot.examiners().get(1).getCouncilMember().getTeacher().getPublicId());
+
+        assertThat(result.getTeacherName()).isEqualTo("Giảng viên PB2");
+        assertThat(result.getTotalScore()).isEqualByComparingTo("9.0");
+        assertThat(result.getTrialInput().getTargetIndex()).isEqualTo(1);
     }
 }

@@ -80,7 +80,10 @@ Kiểm tra mốc qua `DeadlineCheckService` (`checkDeadline` / `isDeadlineOpen` 
   5. Đổi GVPB: chặn nếu GVPB cũ đã có phiếu `EXAMINER` `SUBMITTED` hoặc đã quyết định Approve/Reject.
 * **Thực thi:** Lưu 2 `ExaminerAssignment` (`examinerOrder = 1, 2`), `assignedBy`, `assignedAt`; gửi thông báo cho 2 GVPB và sinh viên.
 
-#### Pha 2: GVPB tạo chi tiết Lịch phản biện cho sinh viên (`scheduleExaminerReview`)
+#### Pha 2: GVPB tạo chi tiết Lịch phản biện cho sinh viên (`scheduleExaminerReviewBatch`)
+
+> Cập nhật 30/11/2026: đã bỏ API xếp lịch riêng từng sinh viên. Chỉ còn xếp lịch chung
+> `PUT /defense-council/{councilPublicId}/examiner-schedule` cho 1 hoặc nhiều sinh viên (tất cả hoặc không).
 
 * **Actor:** GVPB được phân công (`examinerAssignment.councilMember.teacher == currentTeacher`).
 * **Input:** `examinerAssignmentId`, `reviewDate`, `reviewStartTime`, `reviewEndTime`, `reviewLocation`, `reviewNote`.
@@ -301,7 +304,7 @@ Giữ nguyên như `GD3_BVe_DoAn.md` (chỉ `SECRETARY` của Hội đồng; `DR
     * GVHD chính và đồng GVHD (để nắm và hỗ trợ sinh viên sửa).
   * **Kênh gửi:**
     1. **Thông báo trong hệ thống**: `notificationService.pushNotification(message, studentAccount)` → lưu vào danh sách thông báo + đẩy realtime qua SSE (`/connection`) nếu sinh viên đang online.
-    2. **Email** đến email tài khoản sinh viên qua `MailFuncation.sendMessage(title, content, email)` – vì sinh viên có thể không đăng nhập trong thời gian này. Gửi mail lỗi **không được** làm hỏng thao tác "Hoàn tất bảo vệ" (bắt lỗi, ghi log mức WARN, không log email ở mức INFO).
+    2. **Email** đến email tài khoản sinh viên qua `NotificationMailSender.sendToStudent(account, title, body)` (gửi bằng SendGrid) – vì sinh viên có thể không đăng nhập trong thời gian này. Gửi mail lỗi **không được** làm hỏng thao tác "Hoàn tất bảo vệ" (bắt lỗi, ghi log mức WARN, không log email ở mức INFO).
   * **Nội dung** (không đưa điểm từng thành viên vào thông báo):
     ```text
     Tiêu đề: [GPMS] Yêu cầu chỉnh sửa và nộp lại báo cáo ĐATN sau bảo vệ

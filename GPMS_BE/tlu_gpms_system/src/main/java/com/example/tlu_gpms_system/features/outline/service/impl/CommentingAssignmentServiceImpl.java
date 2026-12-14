@@ -10,6 +10,9 @@ import com.example.tlu_gpms_system.features.advisor.entity.SemesterAdvisor;
 import com.example.tlu_gpms_system.features.advisor.service.AdvisorService;
 import com.example.tlu_gpms_system.features.faculty.service.scope.MajorScope;
 import com.example.tlu_gpms_system.features.faculty.service.scope.MajorScopeResolver;
+import com.example.tlu_gpms_system.features.account.entity.Account;
+import com.example.tlu_gpms_system.common.utils.mail.NotificationMailSender;
+import com.example.tlu_gpms_system.features.notification.service.NotificationService;
 import com.example.tlu_gpms_system.features.outline.dto.request.AutoAssignCommentingLecturerRequest;
 import com.example.tlu_gpms_system.features.outline.dto.request.ManualAssignCommentingLecturerRequest;
 import com.example.tlu_gpms_system.features.outline.dto.response.CommentingLecturerResponseDTO;
@@ -51,6 +54,14 @@ public class CommentingAssignmentServiceImpl implements CommentingAssignmentServ
     private final CommentingLecturerMapping commentingLecturerMapping;
     private final MajorScopeResolver majorScopeResolver;
     private final AccountRoleService accountRoleService;
+    private final NotificationService notificationService;
+    private final NotificationMailSender notificationMailSender;
+
+    // Tiêu đề email phân công Giảng viên nhận xét đề cương
+    private static final String COMMENTING_MAIL_TITLE = "[GPMS] Phân công Giảng viên nhận xét đề cương ĐATN";
+
+    // Cột notification.content là VARCHAR(255): cắt bớt để không lỗi "Data too long" làm mất thông báo
+    private static final int NOTIFICATION_MAX_LENGTH = 255;
 
     @Override
     @PreAuthorize("hasRole('ADMIN') or hasRole('HEAD_OF_MAJOR') or hasAuthority('ASSIGN_OUTLINE_REVIEWER')")
@@ -237,6 +248,8 @@ public class CommentingAssignmentServiceImpl implements CommentingAssignmentServ
 
         List<ThesisOutline> outlinesToSave = new ArrayList<>();
         List<Teacher> replacedReviewers = new ArrayList<>();
+        // Đề tài thực sự đổi GVNX -> gửi thông báo (gán lại đúng GVNX cũ thì không báo)
+        Map<ThesisTopic, Teacher> changedAssignments = new LinkedHashMap<>();
         for (ThesisTopic topic : topics) {
             // Ưu tiên outline đã JOIN FETCH từ query trước (nếu có), fallback map đã load
             ThesisOutline outline = topic.getOutline() != null
@@ -259,10 +272,14 @@ public class CommentingAssignmentServiceImpl implements CommentingAssignmentServ
             if (oldReviewer != null && !oldReviewer.getId().equals(commentingTeacher.getId())) {
                 replacedReviewers.add(oldReviewer);
             }
+            if (oldReviewer == null || !oldReviewer.getId().equals(commentingTeacher.getId())) {
+                changedAssignments.put(topic, commentingTeacher);
+            }
         }
 
         thesisOutlineRepository.saveAll(outlinesToSave);
         updateCommentingLecturerRoles(List.of(commentingTeacher), replacedReviewers);
+        notifyCommentingAssignments(changedAssignments);
     }
 
     @Override
@@ -410,6 +427,7 @@ public class CommentingAssignmentServiceImpl implements CommentingAssignmentServ
 
             List<ThesisOutline> outlinesToSave = new ArrayList<>();
             List<Teacher> replacedReviewers = new ArrayList<>();
+            Map<ThesisTopic, Teacher> changedAssignments = new LinkedHashMap<>();
             for (ThesisTopic topic : sortedTopics) {
                 Teacher chosenTeacher = assignedTeacherPerTopic.get(topic.getId());
                 // Ưu tiên outline đã JOIN FETCH từ findUnassignedTopicsBySemesterId, fallback
@@ -434,9 +452,13 @@ public class CommentingAssignmentServiceImpl implements CommentingAssignmentServ
                 if (oldReviewer != null && !oldReviewer.getId().equals(chosenTeacher.getId())) {
                     replacedReviewers.add(oldReviewer);
                 }
+                if (oldReviewer == null || !oldReviewer.getId().equals(chosenTeacher.getId())) {
+                    changedAssignments.put(topic, chosenTeacher);
+                }
             }
             thesisOutlineRepository.saveAll(outlinesToSave);
             updateCommentingLecturerRoles(assignedTeacherPerTopic.values(), replacedReviewers);
+            notifyCommentingAssignments(changedAssignments);
         }
 
         return previewResults;
@@ -471,6 +493,79 @@ public class CommentingAssignmentServiceImpl implements CommentingAssignmentServ
                 accountRoleService.revokeRole(teacher.getAccount().getId(), Role.COMMENTING_LECTURER);
             }
         }
+    }
+
+    /**
+     * Gửi thông báo trong hệ thống sau khi phân công GVNX:
+     * - Sinh viên: biết GVNX đề cương của mình.
+     * - GVNX: 1 thông báo gom danh sách sinh viên vừa được giao.
+     * Lỗi gửi thông báo chỉ ghi log, không làm hỏng việc phân công.
+     */
+    private void notifyCommentingAssignments(Map<ThesisTopic, Teacher> assignments) {
+        if (assignments == null || assignments.isEmpty()) {
+            return;
+        }
+        Map<Long, Account> teacherAccounts = new LinkedHashMap<>();
+        Map<Long, List<String>> studentsPerTeacher = new LinkedHashMap<>();
+
+        for (Map.Entry<ThesisTopic, Teacher> entry : assignments.entrySet()) {
+            ThesisTopic topic = entry.getKey();
+            Teacher teacher = entry.getValue();
+            if (teacher == null || teacher.getAccount() == null) {
+                continue;
+            }
+            Account studentAccount = topic.getStudent() != null ? topic.getStudent().getAccount() : null;
+            if (studentAccount != null) {
+                push(studentAccount, String.format(
+                        "Đề cương đồ án của bạn đã được phân công Giảng viên nhận xét: %s.",
+                        fullName(teacher.getAccount())));
+                notificationMailSender.sendToStudent(studentAccount, COMMENTING_MAIL_TITLE, String.format("""
+                        Đề cương đồ án tốt nghiệp của bạn đã được Bộ môn phân công Giảng viên nhận xét: %s.
+                        Giảng viên nhận xét sẽ rà soát, góp ý đề cương trên hệ thống. Bạn vui lòng theo dõi nhận xét và chỉnh sửa đề cương (nếu có yêu cầu).""",
+                        fullName(teacher.getAccount())));
+            }
+            teacherAccounts.putIfAbsent(teacher.getId(), teacher.getAccount());
+            String studentInfo = studentAccount != null
+                    ? String.format("%s (%s)", fullName(studentAccount), topic.getStudent().getStudentCode())
+                    : "";
+            studentsPerTeacher.computeIfAbsent(teacher.getId(), k -> new ArrayList<>()).add(studentInfo);
+        }
+
+        teacherAccounts.forEach((teacherId, account) -> {
+            List<String> students = studentsPerTeacher.get(teacherId);
+            push(account, String.format(
+                    "Thầy/Cô được phân công nhận xét đề cương của %d sinh viên: %s.",
+                    students.size(), String.join(", ", students)));
+            StringBuilder list = new StringBuilder();
+            for (int i = 0; i < students.size(); i++) {
+                list.append(String.format("%d. %s%n", i + 1, students.get(i)));
+            }
+            notificationMailSender.sendToTeacher(account, COMMENTING_MAIL_TITLE, String.format("""
+                    Bộ môn trân trọng thông báo Thầy/Cô được phân công nhận xét đề cương đồ án tốt nghiệp của %d sinh viên:
+                    %s
+                    Kính nhờ Thầy/Cô rà soát nội dung đề cương sinh viên đã nộp trên hệ thống, nhận xét (tên đề tài, chi tiết nhận xét) và hoàn thành việc rà soát đúng hạn để Bộ môn tổng hợp danh sách đề tài trình Trường ra quyết định công nhận.
+                    Trân trọng cảm ơn Thầy/Cô.""", students.size(), list));
+        });
+    }
+
+    private void push(Account recipient, String message) {
+        String content = message.length() > NOTIFICATION_MAX_LENGTH
+                ? message.substring(0, NOTIFICATION_MAX_LENGTH - 3) + "..."
+                : message;
+        try {
+            notificationService.pushNotification(content, recipient);
+        } catch (Exception e) {
+            log.warn("Không gửi được thông báo phân công GVNX (accountId={}): {}", recipient.getId(), e.getMessage());
+        }
+    }
+
+    private String fullName(Account account) {
+        if (account == null) {
+            return "";
+        }
+        String first = account.getFirstName() != null ? account.getFirstName() : "";
+        String last = account.getLastName() != null ? account.getLastName() : "";
+        return (first + " " + last).trim();
     }
 
     /**

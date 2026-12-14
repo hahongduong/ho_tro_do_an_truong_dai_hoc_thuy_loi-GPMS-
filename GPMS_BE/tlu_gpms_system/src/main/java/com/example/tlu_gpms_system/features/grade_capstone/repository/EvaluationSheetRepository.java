@@ -83,6 +83,16 @@ public interface EvaluationSheetRepository extends JpaRepository<EvaluationSheet
     // Phiếu loại type của nhiều đề tài (màn danh sách)
     List<EvaluationSheet> findByThesisTopicIdInAndType(Collection<Long> thesisTopicIds, EvaluationType type);
 
+    /**
+     * Id các đề tài (trong danh sách) mà sinh viên đã nộp báo cáo final ít nhất một lần (báo cáo ở trạng thái nào cũng được).
+     * Đọc ThesisFinalReport (feature report) chỉ để kiểm tra điều kiện chấm hướng dẫn.
+     */
+    @Query("""
+            SELECT r.thesisTopic.id FROM ThesisFinalReport r
+            WHERE r.thesisTopic.id IN :thesisTopicIds AND r.submittedAt IS NOT NULL
+            """)
+    List<Long> findTopicIdsWithSubmittedFinalReport(@Param("thesisTopicIds") Collection<Long> thesisTopicIds);
+
     // ----- Dùng cho Phản biện / Hội đồng (feature defense) -----
 
     // Phiếu của 1 giảng viên cho 1 đề tài theo loại (tối đa 1 phiếu theo UK)

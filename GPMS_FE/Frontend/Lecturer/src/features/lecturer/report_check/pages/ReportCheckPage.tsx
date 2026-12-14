@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
+import { LecturerSectionTabs } from '@/features/lecturer/layouts'
 import {
-  Check,
   ChevronDown,
   Clock,
+  Download,
   ExternalLink,
-  Eye,
   FileCheck,
   Inbox,
   Search,
@@ -14,7 +14,6 @@ import { toast } from '@/shared/components/feedback'
 import { cn, formatDate } from '@/shared/utils'
 import {
   FinalReportReviewModal,
-  ReportClassroomPreviewModal,
   ReportHistoryModal,
 } from '../components/ReportCheckModals'
 import {
@@ -108,8 +107,6 @@ export default function ReportCheckPage() {
     setReviewTarget,
     historyTarget,
     setHistoryTarget,
-    previewTarget,
-    setPreviewTarget,
 
     // Actions
     isReviewPending,
@@ -220,6 +217,11 @@ export default function ReportCheckPage() {
     },
   ]
 
+  const showPlagiarismCol =
+    filterStatus !== 'not_submitted' && filterStatus !== 'pending'
+  const showActionCol = filterStatus !== 'not_submitted'
+  const tableColCount = 4 + (showPlagiarismCol ? 1 : 0) + (showActionCol ? 1 : 0)
+
   const deadlineBadgeClass = deadlineInfo.isExpired
     ? 'bg-rose-50 border-rose-200/90 text-rose-800'
     : deadlineInfo.isUnconfigured ||
@@ -236,60 +238,59 @@ export default function ReportCheckPage() {
 
   return (
     <div
-      className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden flex-1 min-h-0 flex flex-col select-none"
+      className="flex-1 min-h-0 flex flex-col gap-3 select-none"
       style={{
         fontFamily:
           '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       }}
     >
-      {/* 1. Header: Bộ lọc Năm học, Học kỳ & Hạn báo cáo */}
-      <div className="shrink-0 border-b border-slate-200/80 px-5 py-2.5 bg-slate-50/70 flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="flex items-center gap-2">
-            <Select
-              aria-label="Chọn năm học"
-              containerClassName="w-[140px]"
-              value={selectedSemester?.academicYear ?? ''}
-              onChange={(e) => handleAcademicYearChange(e.target.value)}
-              disabled={academicYears.length === 0}
-              className="h-10 border-slate-200 text-sm font-semibold text-slate-800"
-            >
-              {academicYears.length === 0 ? (
-                <option value="">Chưa có năm học</option>
-              ) : (
-                academicYears.map((year) => (
-                  <option key={year} value={year}>
-                    {year.replace('-', '–')}
-                  </option>
-                ))
-              )}
-            </Select>
-          </div>
+      {/* 1. Header: Bộ lọc Năm học, Học kỳ & Hạn báo cáo (đặt trực tiếp trên nền trang giống TBM) */}
+      <div className="@container shrink-0 flex items-center gap-2.5 flex-wrap">
+        <div className="contents">
+          <Select
+            aria-label="Chọn năm học"
+            containerClassName="w-auto"
+            value={selectedSemester?.academicYear ?? ''}
+            onChange={(e) => handleAcademicYearChange(e.target.value)}
+            disabled={academicYears.length === 0}
+            className="h-9 rounded-lg border-slate-300 bg-white pl-3 pr-8 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100 shadow-none"
+          >
+            {academicYears.length === 0 ? (
+              <option value="">Chưa có năm học</option>
+            ) : (
+              academicYears.map((year) => (
+                <option key={year} value={year}>
+                  {year.replace('-', '–')}
+                </option>
+              ))
+            )}
+          </Select>
 
-          <div className="flex items-center gap-2">
-            <Select
-              aria-label="Chọn học kỳ"
-              containerClassName="w-[140px]"
-              value={selectedSemesterPublicId}
-              onChange={(e) => setPickedSemesterPublicId(e.target.value)}
-              disabled={termsOfYear.length === 0 && semesters.length === 0}
-              className="h-10 border-slate-200 text-sm font-semibold text-slate-800"
-            >
-              {(selectedSemester?.academicYear ? termsOfYear : semesters).map(
-                (item) => (
-                  <option key={item.publicId} value={item.publicId}>
-                    {item.term || item.name}
-                  </option>
-                ),
-              )}
-            </Select>
-          </div>
+          <Select
+            aria-label="Chọn học kỳ"
+            containerClassName="w-auto"
+            value={selectedSemesterPublicId}
+            onChange={(e) => setPickedSemesterPublicId(e.target.value)}
+            disabled={termsOfYear.length === 0 && semesters.length === 0}
+            className="h-9 rounded-lg border-slate-300 bg-white pl-3 pr-8 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100 shadow-none"
+          >
+            {(selectedSemester?.academicYear ? termsOfYear : semesters).map(
+              (item) => (
+                <option key={item.publicId} value={item.publicId}>
+                  {item.term || item.name}
+                </option>
+              ),
+            )}
+          </Select>
+
+          {/* Tab chuyển giữa các màn hình cùng nhóm menu */}
+          <LecturerSectionTabs />
         </div>
 
         {/* Hạn báo cáo */}
         <div
           className={cn(
-            'flex min-h-10 shrink-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-[12px] font-semibold',
+            'ml-auto flex min-h-9 shrink-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5 text-[12px] font-semibold',
             deadlineBadgeClass,
           )}
         >
@@ -323,10 +324,10 @@ export default function ReportCheckPage() {
       </div>
 
       {/* 2. Thanh tab trạng thái + ô tìm kiếm */}
-      <div className="shrink-0 border-b border-slate-200/80 px-5 py-3 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3.5 bg-white">
+      <div className="shrink-0 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
         <div className="max-w-full shrink-0 overflow-x-auto">
           <div
-            className="inline-flex min-w-max items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-100/90 p-1"
+            className="inline-flex min-w-max items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-100 p-1"
             id="statusTabs"
           >
             {tabs.map((tab) => {
@@ -339,21 +340,21 @@ export default function ReportCheckPage() {
                   data-active={isActive ? 'true' : 'false'}
                   id={tab.id}
                   onClick={() => setFilterStatus(tab.status)}
-                  className={`flex shrink-0 whitespace-nowrap items-center gap-2 rounded-lg px-4 py-2 text-[13px] transition-all cursor-pointer ${
+                  className={`flex shrink-0 whitespace-nowrap items-center gap-2 rounded-lg px-4 py-1.5 text-[13px] transition-all cursor-pointer ${
                     isActive
-                      ? 'bg-blue-600 font-bold text-white shadow-sm'
-                      : 'font-medium text-slate-700 hover:bg-white hover:text-blue-700'
+                      ? 'bg-white font-bold text-[#1565C0] shadow-xs ring-1 ring-blue-200/80'
+                      : 'bg-slate-200/85 font-medium text-slate-600 hover:bg-slate-300/75 hover:text-slate-900'
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
                     id={tab.badgeId}
-                    className={`rounded-full px-2 py-0.5 text-[11px] ${
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
                       isActive
-                        ? 'bg-white font-bold text-blue-700'
+                        ? 'bg-[#E3F2FD] text-[#1565C0]'
                         : tab.count > 0
-                          ? `font-semibold ${tab.badgeClass}`
-                          : 'bg-slate-200/80 font-semibold text-slate-700'
+                          ? tab.badgeClass
+                          : 'bg-slate-300/80 text-slate-600'
                     }`}
                   >
                     {tab.count}
@@ -367,7 +368,7 @@ export default function ReportCheckPage() {
         {/* Ô tìm kiếm (cùng hàng với thanh tab) */}
         <div className="relative min-w-[200px] flex-1">
           <Search
-            size={18}
+            size={16}
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
           />
           <Input
@@ -377,32 +378,41 @@ export default function ReportCheckPage() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Tìm theo mã sinh viên, tên hoặc đề tài..."
-            className="h-10 bg-slate-50 pl-10 pr-4 text-[13px] text-slate-700 placeholder:text-[13px] focus-visible:bg-white"
+            className="h-9 rounded-lg border-slate-300 bg-white pl-9 pr-3 text-[13px] text-slate-800 placeholder:text-[13px] shadow-none focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100"
           />
         </div>
       </div>
 
       {/* 3. Table */}
+      <div className="bg-white border border-slate-200/90 rounded-xl shadow-xs overflow-hidden flex-1 min-h-0 flex flex-col">
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden" id="tableScrollContainer">
           <table className="w-full table-fixed text-left text-[13px] border-collapse">
             <thead
               id="tableHead"
-              className="sticky top-0 z-10 bg-slate-50"
+              className="sticky top-0 z-10 bg-slate-100"
             >
-              <tr className="border-b border-slate-200 text-[11.5px] font-bold uppercase tracking-wider text-slate-500">
-                <th className="w-[6%] px-4 py-4 text-center font-bold">STT</th>
-                <th className="w-[18%] px-4 py-4 font-bold">Sinh viên</th>
-                <th className="w-[26%] px-4 py-4 font-bold">Đề tài</th>
-                <th className="w-[20%] px-4 py-4 font-bold">File báo cáo</th>
-                <th className="w-[15%] px-4 py-4 font-bold">Kết quả kiểm tra trùng</th>
-                <th className="w-[15%] px-4 py-4 text-right font-bold">Thao tác</th>
+              <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap text-slate-700">
+                <th className="w-[6%] px-4 py-3.5 text-center font-bold">STT</th>
+                <th className="w-[18%] px-4 py-3.5 font-bold">Sinh viên</th>
+                <th className="w-[22%] px-4 py-3.5 font-bold">Đề tài</th>
+                <th className="w-[18%] px-4 py-3.5 font-bold">File báo cáo</th>
+                {showPlagiarismCol && (
+                  <th className="w-[22%] px-4 py-3.5 font-bold whitespace-nowrap">Kết quả kiểm tra trùng</th>
+                )}
+                {showActionCol && (
+                  <th className="w-[14%] px-4 py-3.5 text-left font-bold whitespace-nowrap">
+                    {filterStatus === 'rejected' || filterStatus === 'approved'
+                      ? 'Trạng thái'
+                      : 'Thao tác'}
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody id="tableBody" className="divide-y divide-slate-100 bg-white">
               {isLoading ? (
                 Array.from({ length: 5 }, (_, idx) => (
                   <tr key={idx}>
-                    {Array.from({ length: 6 }, (_, colIdx) => (
+                    {Array.from({ length: tableColCount }, (_, colIdx) => (
                       <td key={colIdx} className="py-4 px-4">
                         <Skeleton className="h-5 w-full" />
                       </td>
@@ -411,7 +421,7 @@ export default function ReportCheckPage() {
                 ))
               ) : isError ? (
                 <tr>
-                  <td colSpan={6} className="py-14 text-center">
+                  <td colSpan={tableColCount} className="py-14 text-center">
                     <p className="text-sm font-semibold text-rose-700">
                       Không tải được danh sách báo cáo từ máy chủ.
                     </p>
@@ -428,7 +438,7 @@ export default function ReportCheckPage() {
                 </tr>
               ) : pagedReports.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-16 text-center">
+                  <td colSpan={tableColCount} className="py-16 text-center">
                     <div className="flex flex-col items-center justify-center">
                       <div className="w-14 h-14 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400 mb-3">
                         <Inbox className="w-7 h-7" />
@@ -520,6 +530,7 @@ export default function ReportCheckPage() {
                                 title={`Tải về ${item.reportFileName}`}
                                 className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-[#1565C0] hover:text-[#0D47A1] font-bold text-[12.5px] group/file cursor-pointer text-left"
                               >
+                                <Download className="w-3.5 h-3.5 shrink-0 text-[#1565C0]" />
                                 <span className="truncate group-hover/file:underline">
                                   {item.reportFileName}
                                 </span>
@@ -527,10 +538,7 @@ export default function ReportCheckPage() {
                             </div>
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400">
                               {item.reportSubmittedAt && (
-                                <span className="flex items-center gap-1">
-                                  <Clock className="w-3 h-3 shrink-0" />
-                                  <span>{formatDate(item.reportSubmittedAt, 'full')}</span>
-                                </span>
+                                <span>{formatDate(item.reportSubmittedAt, 'full')}</span>
                               )}
                             </div>
                           </div>
@@ -541,11 +549,33 @@ export default function ReportCheckPage() {
                         )}
                       </td>
 
-                      {/* Kết quả kiểm tra trùng */}
-                      <td className="px-4 py-4 align-middle">
+                      {/* Kết quả kiểm tra trùng (ẩn ở tab Chưa nộp và Chưa duyệt) */}
+                      {showPlagiarismCol && (
+                        <td className="px-4 py-4 align-middle">
                         {!(item.publicId && item.reportFileName) ? null : item.plagiarismRate !== null &&
                         item.plagiarismRate !== undefined ? (
-                          <div className="flex items-center gap-2 flex-wrap">
+                          <div className="flex flex-col items-start gap-1.5">
+                            {item.plagiarismFileUrl &&
+                            isSafeReportFileUrl(item.plagiarismFileUrl) ? (
+                              <a
+                                href={item.plagiarismFileUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[12px] text-[#1565C0] hover:underline truncate max-w-full inline-flex items-center gap-1"
+                                title={item.plagiarismFile}
+                              >
+                                <span className="truncate">
+                                  {item.plagiarismFile}
+                                </span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                              </a>
+                            ) : (
+                              item.plagiarismFile && (
+                                <span className="text-[12px] text-slate-600 truncate max-w-full">
+                                  {item.plagiarismFile}
+                                </span>
+                              )
+                            )}
                             <span
                               className={cn(
                                 'px-2 py-0.5 rounded-full text-[11px] font-bold border',
@@ -558,27 +588,6 @@ export default function ReportCheckPage() {
                             >
                               Trùng {item.plagiarismRate}%
                             </span>
-                            {item.plagiarismFileUrl &&
-                            isSafeReportFileUrl(item.plagiarismFileUrl) ? (
-                              <a
-                                href={item.plagiarismFileUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-[11.5px] text-[#1565C0] hover:underline truncate max-w-full inline-flex items-center gap-1"
-                                title={item.plagiarismFile}
-                              >
-                                <span className="truncate">
-                                  {item.plagiarismFile}
-                                </span>
-                                <ExternalLink className="w-3 h-3 shrink-0" />
-                              </a>
-                            ) : (
-                              item.plagiarismFile && (
-                                <span className="text-[11.5px] text-slate-500 truncate max-w-full">
-                                  {item.plagiarismFile}
-                                </span>
-                              )
-                            )}
                           </div>
                         ) : (
                           <span className="text-[12px] text-slate-400 italic">
@@ -586,73 +595,54 @@ export default function ReportCheckPage() {
                           </span>
                         )}
                       </td>
+                      )}
 
-                      {/* Thao tác */}
-                      <td className="px-4 py-4 text-right align-middle">
+                      {/* Thao tác (ẩn ở tab Chưa nộp) */}
+                      {showActionCol && (
+                      <td className="px-4 py-4 text-left align-middle">
                         {!item.canReview ? (
-                          <div className="inline-flex flex-wrap items-center gap-2 justify-end">
-                            <span className="text-[11.5px] text-slate-500 italic">
-                              Chỉ xem
-                            </span>
-                            {item.publicId && (
-                              <button
-                                type="button"
-                                onClick={() => setPreviewTarget(item)}
-                                className="p-1 text-slate-400 hover:text-[#1565C0] rounded transition cursor-pointer"
-                                title="Xem báo cáo"
-                              >
-                                <Eye className="w-4 h-4" />
-                              </button>
-                            )}
-                          </div>
+                          <span className="text-[11.5px] text-slate-500 italic">
+                            Chỉ xem
+                          </span>
                         ) : !item.publicId ? (
                           <span className="text-[11.5px] text-slate-400 italic">
                             Chờ sinh viên nộp
                           </span>
                         ) : item.apiStatus === 'APPROVED' ? (
-                          <div className="inline-flex flex-wrap items-center gap-2 justify-end">
-                            <span className="text-[11.5px] text-emerald-600 font-semibold flex items-center gap-1">
-                              <Check className="w-3.5 h-3.5" /> Đã duyệt đạt
+                          <div className="flex flex-col items-start gap-1">
+                            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-emerald-100 px-3 py-1 text-[11.5px] font-bold text-emerald-700">
+                              Đã duyệt đạt
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => setPreviewTarget(item)}
-                              className="p-1 text-slate-400 hover:text-[#1565C0] rounded transition cursor-pointer"
-                              title="Xem lại báo cáo"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
+                            {item.reviewedAt && (
+                              <span className="whitespace-nowrap text-[11px] text-slate-500">
+                                {formatDate(item.reviewedAt, 'full')}
+                              </span>
+                            )}
                           </div>
                         ) : item.apiStatus === 'REQUEST_CHANGES' ? (
-                          <div className="inline-flex flex-wrap items-center gap-2 justify-end">
-                            <span className="text-[11.5px] text-orange-700 font-medium">
+                          <div className="flex flex-col items-start gap-1">
+                            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-amber-100 px-3 py-1 text-[11.5px] font-bold text-amber-700">
                               Chờ SV nộp lại
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => setPreviewTarget(item)}
-                              className="p-1 text-slate-400 hover:text-[#1565C0] rounded transition cursor-pointer"
-                              title="Xem báo cáo"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
+                            {item.reviewedAt && (
+                              <span className="whitespace-nowrap text-[11px] text-slate-500">
+                                {formatDate(item.reviewedAt, 'full')}
+                              </span>
+                            )}
                           </div>
                         ) : item.apiStatus === 'REJECTED' ? (
-                          <div className="inline-flex flex-wrap items-center gap-2 justify-end">
-                            <span className="text-[11.5px] text-rose-700 font-medium">
+                          <div className="flex flex-col items-start gap-1">
+                            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-rose-100 px-3 py-1 text-[11.5px] font-bold text-rose-700">
                               Không đạt
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => setPreviewTarget(item)}
-                              className="p-1 text-slate-400 hover:text-[#1565C0] rounded transition cursor-pointer"
-                              title="Xem báo cáo"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
+                            {item.reviewedAt && (
+                              <span className="whitespace-nowrap text-[11px] text-slate-500">
+                                {formatDate(item.reviewedAt, 'full')}
+                              </span>
+                            )}
                           </div>
                         ) : (
-                          <div className="inline-flex flex-col items-end gap-1">
+                          <div className="inline-flex flex-col items-start gap-1">
                             <Button
                               type="button"
                               size="sm"
@@ -679,6 +669,7 @@ export default function ReportCheckPage() {
                           </div>
                         )}
                       </td>
+                      )}
                     </tr>
                   )
                 })
@@ -756,6 +747,7 @@ export default function ReportCheckPage() {
             </div>
           </div>
         </div>
+      </div>
 
       {/* Các Modals */}
       <FinalReportReviewModal
@@ -771,16 +763,6 @@ export default function ReportCheckPage() {
       <ReportHistoryModal
         item={historyTarget}
         onClose={() => setHistoryTarget(null)}
-      />
-
-      <ReportClassroomPreviewModal
-        item={previewTarget}
-        onClose={() => setPreviewTarget(null)}
-        onOpenReview={(it) => {
-          setPreviewTarget(null)
-          setReviewTarget({ item: it })
-        }}
-        onDownloadReport={handleDownloadReport}
       />
     </div>
   )

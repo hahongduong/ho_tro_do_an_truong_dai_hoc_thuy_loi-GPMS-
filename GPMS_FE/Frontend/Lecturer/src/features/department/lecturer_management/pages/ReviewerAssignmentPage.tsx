@@ -51,7 +51,7 @@ export default function ReviewerAssignmentPage() {
     : 'Học kỳ hiện tại'
 
   return (
-    <div className="space-y-4">
+    <div className="w-full flex-1 min-h-0 h-full flex flex-col overflow-hidden">
       {effectiveSemesterId ? (
         <CommentingAssignmentWorkspaceView
           semesterId={effectiveSemesterId}
@@ -66,7 +66,7 @@ export default function ReviewerAssignmentPage() {
           semestersLoading={semestersLoading}
         />
       ) : (
-        <div className="p-12 text-center text-gray-500 bg-white border border-gray-200 rounded-xl">
+        <div className="p-12 text-center text-slate-500 bg-white border border-slate-200 rounded-xl">
           Vui lòng chọn học kỳ để hiển thị màn hình phân công
         </div>
       )}

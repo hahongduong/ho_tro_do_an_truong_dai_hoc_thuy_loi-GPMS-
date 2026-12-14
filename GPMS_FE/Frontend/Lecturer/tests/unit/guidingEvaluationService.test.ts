@@ -209,10 +209,11 @@ describe('guidingEvaluationService & helpers', () => {
   it('formats supervisor progress deadline display states accurately', () => {
     const fmt = (iso: string) => iso.slice(0, 10)
 
+    // Mốc chưa thiết lập: không giới hạn thời gian, GVHD vẫn nộp được
     expect(formatProgressDeadlineForSupervisor(null, 'NOT_CONFIGURED', fmt)).toMatchObject({
-      text: 'Chưa có',
+      text: 'Không giới hạn thời gian',
       isUnconfigured: true,
-      canSubmitWindow: false,
+      canSubmitWindow: true,
     })
     expect(
       formatProgressDeadlineForSupervisor('2026-11-25T23:59:59', 'CLOSED', fmt),

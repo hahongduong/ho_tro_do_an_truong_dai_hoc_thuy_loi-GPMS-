@@ -11,6 +11,8 @@ import type {
   DefenseRevision,
   DefenseRevisionReviewRequest,
   DefenseScoreBoard,
+  DefenseGraderSheet,
+  DefenseScoreGroup,
   DefenseScoreTrialRequest,
   DefenseScoreTrialResult,
 } from '../types'
@@ -71,6 +73,19 @@ export const defenseEvaluationService = {
     return res.data.data
   },
 
+  // GET /defense-assignment/{id}/defense-score/sheet – phiếu đã nộp của 1 người chấm (chỉ đọc)
+  getGraderSheet: async (
+    defenseAssignmentPublicId: string,
+    group: DefenseScoreGroup,
+    graderPublicId: string,
+  ): Promise<DefenseGraderSheet> => {
+    const res = await apiClient.get<ApiResponse<DefenseGraderSheet>>(
+      EP.graderSheet(defenseAssignmentPublicId),
+      { params: { group, graderPublicId }, skipErrorToast: true },
+    )
+    return res.data.data
+  },
+
   // POST /defense-assignment/{id}/defense-score/trial – bảng thử điểm (chỉ tính, không lưu)
   trialScore: async (
     defenseAssignmentPublicId: string,
@@ -82,6 +97,11 @@ export const defenseEvaluationService = {
       { skipErrorToast: true },
     )
     return res.data.data
+  },
+
+  // PATCH /defense-session/{sessionPublicId}/finalize – chốt ca bảo vệ
+  finalizeSession: async (sessionPublicId: string): Promise<void> => {
+    await apiClient.patch<ApiResponse<void>>(EP.finalizeSession(sessionPublicId))
   },
 
   // GET /defense-council/{councilPublicId}/defense-score

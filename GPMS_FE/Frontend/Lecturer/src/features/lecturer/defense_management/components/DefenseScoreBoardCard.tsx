@@ -16,11 +16,15 @@ const STEP_LABEL: Record<DefenseScoreGroup, string> = {
 }
 
 /** Ô điểm: điểm (tô cam + biểu tượng cảnh báo nếu lệch >= 1.5, vẫn được tính) hoặc trạng thái khi chưa nộp / bị ẩn */
-export const ScoreCell: React.FC<{ entry: DefenseScoreEntry | null | undefined }> = ({ entry }) => {
+export const ScoreCell: React.FC<{
+  entry: DefenseScoreEntry | null | undefined
+  /** Có truyền thì ô điểm lệch bấm được để mở popup xem thử */
+  onOpenDeviation?: () => void
+}> = ({ entry, onOpenDeviation }) => {
   if (!entry) return <span className="text-slate-300">—</span>
   if (typeof entry.score === 'number') {
     const deviated = entry.deviated === true
-    return (
+    const cell = (
       <span
         className={deviated ? 'inline-flex items-center gap-0.5 text-amber-700 font-extrabold' : 'font-extrabold'}
         title={
@@ -34,6 +38,17 @@ export const ScoreCell: React.FC<{ entry: DefenseScoreEntry | null | undefined }
         {deviated && <AlertTriangle className="w-3 h-3" aria-label="Điểm lệch" />}
         {entry.score.toFixed(1)}
       </span>
+    )
+    if (!deviated || !onOpenDeviation) return cell
+    return (
+      <button
+        type="button"
+        onClick={onOpenDeviation}
+        aria-label={`Xem thử điểm lệch ${entry.score.toFixed(1)} của ${entry.teacherName}`}
+        className="rounded-md px-1.5 py-0.5 cursor-pointer underline decoration-dotted hover:bg-amber-100 focus-visible:ring-2 focus-visible:ring-amber-500"
+      >
+        {cell}
+      </button>
     )
   }
   if (entry.status === 'SUBMITTED') return <span className="text-emerald-600 text-[11px] font-bold">Đã nộp</span>

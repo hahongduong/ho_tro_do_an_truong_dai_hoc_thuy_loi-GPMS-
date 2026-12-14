@@ -16,6 +16,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -107,7 +108,8 @@ public class DefenseCouncilController {
             @RequestParam String semesterId,
             @RequestParam String majorId,
             @RequestParam(defaultValue = "false") boolean assigned,
-            Pageable pageable) {
+            // Không gửi page/size -> trang 0, 10 dòng/trang (Spring mặc định 20)
+            @PageableDefault(size = 10) Pageable pageable) {
         return APIResponse.<Page<EligibleStudentTopicResponse>>builder()
                 .code(1000)
                 .message("Lấy danh sách sinh viên đủ điều kiện thành công")

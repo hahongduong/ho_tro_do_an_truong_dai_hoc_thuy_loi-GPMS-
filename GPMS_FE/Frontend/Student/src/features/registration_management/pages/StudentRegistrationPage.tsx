@@ -66,7 +66,7 @@ function computeCountdownLabel(
     return 'Chưa thiết lập'
   }
 
-  if (deadlineStatus === 'INACTIVE' || !startDate || !endDate) {
+  if (deadlineStatus === 'INACTIVE' || !startDate) {
     return 'Chưa kích hoạt'
   }
 
@@ -78,12 +78,13 @@ function computeCountdownLabel(
   const parsedStart = parseDate(startDate)
   const parsedEnd = parseDate(endDate)
 
-  if (!parsedStart || !parsedEnd) {
+  if (!parsedStart || (endDate && !parsedEnd)) {
     return 'Chưa thiết lập'
   }
 
   const start = parsedStart.getTime()
-  const end = parsedEnd.getTime()
+  // Chưa đặt giờ kết thúc: mở từ giờ bắt đầu, chưa có hạn cuối
+  const end = parsedEnd ? parsedEnd.getTime() : Number.POSITIVE_INFINITY
 
   if (deadlineStatus === 'CLOSED' || now > end) {
     return 'Đã hết hạn'
@@ -92,6 +93,10 @@ function computeCountdownLabel(
   if (deadlineStatus === 'NOT_STARTED' || now < start) {
     const diffMinutes = Math.max(1, Math.ceil((start - now) / (1000 * 60)))
     return `Mở sau ${formatDurationByHoursMinutes(diffMinutes)}`
+  }
+
+  if (!parsedEnd) {
+    return 'Đang mở'
   }
 
   const diffMinutes = Math.floor(Math.max(0, end - now) / (1000 * 60))
@@ -111,6 +116,10 @@ function getDeadlineText(
 
   if (end) {
     return `Đến ${end}`
+  }
+
+  if (start) {
+    return `Từ ${start} (chưa có hạn cuối)`
   }
 
   return 'Chưa thiết lập'

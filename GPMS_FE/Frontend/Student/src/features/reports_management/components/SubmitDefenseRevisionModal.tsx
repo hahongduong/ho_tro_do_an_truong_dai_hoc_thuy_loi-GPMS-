@@ -18,12 +18,6 @@ const submitRevisionSchema = z.object({
     const error = validateRevisionFile(file)
     if (error) ctx.addIssue({ code: 'custom', message: error })
   }),
-  // Bản giải trình: tùy chọn, có chọn thì phải đúng định dạng
-  explanationFile: fileSchema.superRefine((file, ctx) => {
-    if (!file) return
-    const error = validateRevisionFile(file)
-    if (error) ctx.addIssue({ code: 'custom', message: error })
-  }),
   studentNote: z
     .string()
     .max(NOTE_MAX_LENGTH, `Ghi chú tối đa ${NOTE_MAX_LENGTH} ký tự.`),
@@ -156,15 +150,14 @@ const SubmitDefenseRevisionModalContent: React.FC<
     formState: { errors },
   } = useForm<SubmitRevisionFormValues>({
     resolver: zodResolver(submitRevisionSchema),
-    defaultValues: { revisedReportFile: null, explanationFile: null, studentNote: '' },
+    defaultValues: { revisedReportFile: null, studentNote: '' },
   })
 
   const revisedReportFile = useWatch({ control, name: 'revisedReportFile' })
-  const explanationFile = useWatch({ control, name: 'explanationFile' })
 
-  const selectFile = (name: 'revisedReportFile' | 'explanationFile', file: File | null) => {
+  const selectFile = (file: File | null) => {
     clearErrors('root.server')
-    setValue(name, file, { shouldValidate: true })
+    setValue('revisedReportFile', file, { shouldValidate: true })
   }
 
   const onSubmit = async (values: SubmitRevisionFormValues) => {
@@ -173,7 +166,7 @@ const SubmitDefenseRevisionModalContent: React.FC<
     try {
       await onSubmitRevision({
         revisedReportFile: values.revisedReportFile,
-        explanationFile: values.explanationFile,
+        explanationFile: null,
         studentNote: values.studentNote.trim() || null,
       })
     } catch (error) {
@@ -217,7 +210,6 @@ const SubmitDefenseRevisionModalContent: React.FC<
             <div className="text-xs text-slate-500 space-y-1 bg-blue-50/60 p-3.5 rounded-xl border border-blue-100">
               <p className="font-semibold text-slate-800">Hồ sơ cần nộp:</p>
               <p>• Báo cáo cuối cùng đã chỉnh sửa theo góp ý của Hội đồng (bắt buộc).</p>
-              <p>• Bản giải trình các điểm đã chỉnh sửa (khuyến khích nộp kèm).</p>
               <p>
                 • Định dạng <strong className="text-slate-700">.doc, .docx, .pdf</strong>, dung lượng{' '}
                 <strong className="text-slate-700">nhỏ hơn 10 MB</strong>.
@@ -235,18 +227,7 @@ const SubmitDefenseRevisionModalContent: React.FC<
                 disabled={isSubmitting}
                 hasError={Boolean(errors.revisedReportFile)}
                 hint="Hỗ trợ .doc, .docx, .pdf (nhỏ hơn 10 MB)"
-                onSelect={(file) => selectFile('revisedReportFile', file)}
-              />
-            </FormField>
-
-            <FormField label="Bản giải trình chỉnh sửa" error={errors.explanationFile?.message}>
-              <FilePicker
-                id="explanationFileInput"
-                file={explanationFile}
-                disabled={isSubmitting}
-                hasError={Boolean(errors.explanationFile)}
-                hint="Tùy chọn · .doc, .docx, .pdf (nhỏ hơn 10 MB)"
-                onSelect={(file) => selectFile('explanationFile', file)}
+                onSelect={selectFile}
               />
             </FormField>
 

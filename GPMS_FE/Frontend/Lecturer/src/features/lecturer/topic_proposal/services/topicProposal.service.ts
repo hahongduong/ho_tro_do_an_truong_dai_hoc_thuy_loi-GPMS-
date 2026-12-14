@@ -17,7 +17,7 @@ export const OUTLINE_DEADLINE_CODE = 'SV_CHINH_SUA_NOP_LAI_DE_CUONG'
 export function computeTopicDeadlineStatus(
   deadline?: DeadlineMilestone | null,
 ): TopicDeadlineInfo {
-  if (!deadline || !deadline.startDate || !deadline.endDate) {
+  if (!deadline || !deadline.startDate) {
     return {
       status: 'NOT_CONFIGURED',
       label: 'Chưa có',
@@ -29,25 +29,27 @@ export function computeTopicDeadlineStatus(
 
   const now = new Date()
   const start = new Date(deadline.startDate)
-  const end = new Date(deadline.endDate)
+  // Chưa đặt giờ kết thúc: mở từ giờ bắt đầu, chưa có hạn cuối
+  const end = deadline.endDate ? new Date(deadline.endDate) : null
+  const endText = deadline.endDate ? formatDate(deadline.endDate, 'full') : 'chưa có hạn cuối'
 
   if (deadline.status === 'EXTENDED') {
     return {
       status: 'EXTENDED',
-      label: `Đã hết hạn nộp — Đang gia hạn chấm đến ${formatDate(deadline.endDate, 'full')}`,
+      label: `Đã hết hạn nộp — Đang gia hạn chấm đến ${endText}`,
       canTeacherReview: true,
       startDate: deadline.startDate,
-      endDate: deadline.endDate,
+      endDate: deadline.endDate ?? null,
     }
   }
 
-  if (deadline.status === 'COMPLETED' || now > end) {
+  if (deadline.status === 'COMPLETED' || (end && now > end)) {
     return {
       status: 'CLOSED',
-      label: `Đã hết hạn (${formatDate(deadline.endDate, 'full')})`,
+      label: `Đã hết hạn (${endText})`,
       canTeacherReview: false,
       startDate: deadline.startDate,
-      endDate: deadline.endDate,
+      endDate: deadline.endDate ?? null,
     }
   }
 
@@ -57,16 +59,16 @@ export function computeTopicDeadlineStatus(
       label: `Chưa mở (Từ ${formatDate(deadline.startDate, 'full')})`,
       canTeacherReview: false,
       startDate: deadline.startDate,
-      endDate: deadline.endDate,
+      endDate: deadline.endDate ?? null,
     }
   }
 
   return {
     status: 'OPEN',
-    label: `Từ ${formatDate(deadline.startDate, 'full')} đến ${formatDate(deadline.endDate, 'full')}`,
+    label: `Từ ${formatDate(deadline.startDate, 'full')} đến ${endText}`,
     canTeacherReview: true,
     startDate: deadline.startDate,
-    endDate: deadline.endDate,
+    endDate: deadline.endDate ?? null,
   }
 }
 
@@ -144,7 +146,15 @@ export const topicProposalService = {
   },
 
   /** Tính tổng số lượng đơn theo từng trạng thái */
-  getCounts: (items: TopicTitleHistoryResponse[]): TopicProposalCounts => {
+  /**
+   * Đếm số đơn theo trạng thái; `unsubmittedCount` = số SV chưa gửi tên đề tài,
+   * `allCount` = số SV ở tab Tất cả.
+   */
+  getCounts: (
+    items: TopicTitleHistoryResponse[],
+    unsubmittedCount: number,
+    allCount: number,
+  ): TopicProposalCounts => {
     let pending = 0
     let approved = 0
     let rejected = 0
@@ -157,7 +167,8 @@ export const topicProposalService = {
       pending,
       approved,
       rejected,
-      all: items.length,
+      unsubmitted: unsubmittedCount,
+      all: allCount,
     }
   },
 }

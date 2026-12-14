@@ -1,6 +1,7 @@
 package com.example.tlu_gpms_system.configuration.websocket;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
@@ -20,15 +21,16 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 @RequiredArgsConstructor
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
-    // Cùng danh sách origin với CORS trong SecurityConfiguration
-    private static final String[] ALLOWED_ORIGINS = {"http://localhost:5173", "http://localhost:5174"};
+    // Cùng danh sách origin với CORS trong SecurityConfiguration (app.allowed-origins)
+    @Value("${app.allowed-origins:http://localhost:5173,http://localhost:5174}")
+    private String[] allowedOrigins;
 
     private final WebSocketAuthChannelInterceptor authChannelInterceptor;
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
         registry.addEndpoint("/ws")
-                .setAllowedOriginPatterns(ALLOWED_ORIGINS)
+                .setAllowedOriginPatterns(allowedOrigins)
                 .addInterceptors(new AccessTokenHandshakeInterceptor());
     }
 

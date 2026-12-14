@@ -1,0 +1,35 @@
+# Cổng vào duy nhất từ Internet: Nginx nhận 80/443, giữ chứng chỉ HTTPS,
+# rồi chuyển request theo tên miền tới container BE / FE trong tlu-gpms-network.
+# Chạy SAU khi đã lấy chứng chỉ lần đầu (xem README.md), trong deployment/proxy:
+#   docker compose up -d
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: nginx-proxy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./conf.d:/etc/nginx/conf.d:ro             # mỗi tên miền một file .conf
+      - ./snippets:/etc/nginx/snippets:ro         # cấu hình SSL dùng chung
+      - ./certbot/conf:/etc/letsencrypt:ro        # chứng chỉ do certbot tạo
+      - ./certbot/www:/var/www/certbot:ro         # file xác minh tên miền khi gia hạn
+    # 6 giờ nạp lại cấu hình một lần để dùng chứng chỉ mới sau khi gia hạn
+    command: /bin/sh -c "while :; do sleep 6h; nginx -s reload; done & exec nginx -g 'daemon off;'"
+    networks:
+      - tlu-gpms-network
+
+  certbot:
+    image: certbot/certbot:latest
+    container_name: certbot
+    restart: unless-stopped
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    # 12 giờ kiểm tra một lần; chứng chỉ chỉ được gia hạn khi còn dưới 30 ngày
+    entrypoint: /bin/sh -c "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"
+
+networks:
+  tlu-gpms-network:
+    external: true                   # dùng chung network với BE và FE

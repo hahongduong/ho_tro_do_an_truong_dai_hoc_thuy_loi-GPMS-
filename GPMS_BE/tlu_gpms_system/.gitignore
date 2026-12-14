@@ -17,7 +17,15 @@ DB_UPDATE/target/
 # Ignore environment-specific Spring Boot configs
 application.properties
 application-*.properties
+# File cấu hình production chỉ chứa placeholder ${ENV}, không có secret -> được commit
+!application-prod.properties
 application-*.yml
+
+# Deploy bằng Docker Compose: .env chứa secret thật trên VPS, mysql/ là dữ liệu MySQL
+deployment/**/.env
+deployment/infra/mysql/
+# Chứng chỉ HTTPS (có private key) do certbot tạo trên VPS
+deployment/proxy/certbot/
 
 ### IntelliJ IDEA ###
 .idea

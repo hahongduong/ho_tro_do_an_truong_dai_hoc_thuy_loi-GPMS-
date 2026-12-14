@@ -961,4 +961,17 @@ class MajorServiceImplTest {
         given(accountQueryService.findAccountById(eq(accountId))).willReturn(Optional.of(teacher.getAccount()));
         given(accountQueryService.findTeacherByAccountId(eq(accountId))).willReturn(Optional.of(teacher));
     }
+
+    // getMajorEntityByIdOrCode(String idOrCode)
+    @Test
+    @UnitTestCase(id = "UTC047", method = "getMajorEntityByIdOrCode", type = Type.ABNORMAL,
+            input = "idOrCode = null",
+            exception = "Ngành học không tồn tại")
+    void UTC047_getMajorEntityByIdOrCode_nullValue_throwAppException() {
+        assertThatThrownBy(() -> majorService.getMajorEntityByIdOrCode(null))
+                .isInstanceOf(AppException.class)
+                .hasMessage("Ngành học không tồn tại")
+                .extracting("errorCode").isEqualTo(ErrorCode.MAJOR_NOT_FOUND);
+        verifyNoInteractions(majorRepository);
+    }
 }

@@ -13,9 +13,10 @@ import { examinerReviewKeys, useMyCouncils, useMyExaminerAssignments } from './u
  * Dùng chung query key với các màn khác để tái sử dụng cache.
  */
 // now: mốc thời gian để xác định ca đã diễn ra (component truyền vào, lấy 1 lần khi mở trang)
-export function useDefenseCalendar(now: Date) {
-  const councilsQuery = useMyCouncils()
-  const reviewsQuery = useMyExaminerAssignments()
+// semesterId: chỉ lấy lịch của học kỳ đang chọn; enabled = false khi chưa xác định xong học kỳ
+export function useDefenseCalendar(now: Date, semesterId?: string, enabled = true) {
+  const councilsQuery = useMyCouncils(semesterId, enabled)
+  const reviewsQuery = useMyExaminerAssignments(semesterId, enabled)
 
   const councils = useMemo(
     () => (councilsQuery.data ?? []).filter((c) => c.status !== 'CANCELLED'),

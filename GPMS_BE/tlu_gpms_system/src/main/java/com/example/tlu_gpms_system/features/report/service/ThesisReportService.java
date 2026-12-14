@@ -1,5 +1,6 @@
 package com.example.tlu_gpms_system.features.report.service;
 
+import com.example.tlu_gpms_system.features.report.dto.response.PlagiarismPrecheckResponse;
 import com.example.tlu_gpms_system.features.report.dto.response.ThesisFinalReportResponse;
 import com.example.tlu_gpms_system.features.report.dto.response.ThesisProgressReportResponse;
 import com.example.tlu_gpms_system.features.report.entity.FinalReportStatus;
@@ -34,6 +35,12 @@ public interface ThesisReportService {
     );
 
     /**
+     * Pha 3 (bước phụ): GVHD chính vừa chọn file báo cáo kiểm tra trùng lặp -> đọc file và đối chiếu
+     * Mã sinh viên trước khi bấm Lưu. Chỉ đọc, KHÔNG lưu gì.
+     */
+    PlagiarismPrecheckResponse precheckPlagiarismReport(UUID finalReportPublicId, MultipartFile plagiarismFile);
+
+    /**
      * Sinh viên xem thông tin Báo cáo Final, lịch sử các lần nộp và Phiếu theo dõi tiến độ của mình
      */
     ThesisFinalReportResponse getMyFinalReport(UUID semesterPublicId);
@@ -63,5 +70,11 @@ public interface ThesisReportService {
      * (Hội đồng xem "Báo cáo sinh viên" khi chấm). Gọi nội bộ, không đặt @PreAuthorize.
      */
     Map<Long, String> findFinalReportFiles(Collection<Long> topicIds);
+
+    /**
+     * Tỷ lệ trùng lặp (%) GVHD ghi nhận trên Báo cáo Final theo từng đề tài (topicId -> tỷ lệ); đề tài chưa có tỷ lệ thì
+     * không có trong map. Gọi nội bộ, không đặt @PreAuthorize.
+     */
+    Map<Long, Double> findPlagiarismRates(Collection<Long> topicIds);
 }
 

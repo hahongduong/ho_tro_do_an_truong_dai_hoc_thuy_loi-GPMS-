@@ -2,6 +2,8 @@ package com.example.tlu_gpms_system.features.account.controller;
 
 import com.example.tlu_gpms_system.common.dto.APIResponse;
 import com.example.tlu_gpms_system.common.utils.excel.ExcelTemplateHelper;
+import com.example.tlu_gpms_system.configuration.exception.AppException;
+import com.example.tlu_gpms_system.configuration.exception.ErrorCode;
 import com.example.tlu_gpms_system.features.account.dto.request.TeacherCreationRequest;
 import com.example.tlu_gpms_system.features.account.dto.request.TeacherMyInfoUpdateRequest;
 import com.example.tlu_gpms_system.features.account.dto.request.TeacherUpdateRequest;
@@ -83,6 +85,25 @@ public class TeacherController {
     }
 
     /**
+     * Xuất danh sách giảng viên ra file Excel (.xlsx), cùng bộ lọc với GET /teacher/all
+     * (học kỳ, từ khóa, ngành, trong/ngoài trường, trạng thái phân công).
+     */
+    @GetMapping({"/teacher/export", "/api/teachers/export"})
+    public ResponseEntity<byte[]> exportTeachers(
+            @RequestParam(name = "semesterId", required = false) UUID semesterId,
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "majorId", required = false) UUID majorId,
+            @RequestParam(name = "unitType", required = false) String unitType,
+            @RequestParam(name = "isAssigned", required = false) Boolean isAssigned) {
+        byte[] file = teacherService.exportTeachers(semesterId, keyword, majorId, unitType, isAssigned);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename("danh_sach_giang_vien.xlsx").build().toString())
+                .contentType(MediaType.parseMediaType(XLSX_CONTENT_TYPE))
+                .body(file);
+    }
+
+    /**
      * Thêm mới 1 giáo viên thủ công.
      */
     @PostMapping({"/teacher", "/api/teachers"})
@@ -104,10 +125,17 @@ public class TeacherController {
             uuid = UUID.fromString(publicId);
         } catch (IllegalArgumentException e) {
             // Nếu truyền ID dạng số
+            long id;
+            try {
+                id = Long.parseLong(publicId);
+            } catch (NumberFormatException ex) {
+                // Không phải UUID cũng không phải số -> yêu cầu không hợp lệ (400) thay vì lỗi hệ thống (500)
+                throw new AppException(ErrorCode.INVALID_REQUEST);
+            }
             return APIResponse.<TeacherResponse>builder()
                     .code(1000)
                     .message("Lấy thông tin chi tiết giáo viên thành công")
-                    .data(teacherService.getTeacherById(Long.parseLong(publicId)))
+                    .data(teacherService.getTeacherById(id))
                     .build();
         }
         return APIResponse.<TeacherResponse>builder()

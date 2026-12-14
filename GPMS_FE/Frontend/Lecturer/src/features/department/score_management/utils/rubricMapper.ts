@@ -222,7 +222,8 @@ export function toSaveRubricBody(name: string, version: number, groups: RubricTr
       criteria: group.criteria.map((criterion) => ({
         publicId: criterion.publicId,
         name: criterion.name.trim(),
-        weight: roundWeight(criterion.weight),
+        // Gửi đúng số người dùng nhập, không làm tròn: schema (và @Digits bên BE) phải thấy 12.345 để báo lỗi
+        weight: criterion.weight,
       })),
     })),
   }

@@ -4,6 +4,7 @@ import com.example.tlu_gpms_system.features.defense.dto.request.TransferAssignme
 import com.example.tlu_gpms_system.features.defense.service.DefenseScheduleGuardService;
 import com.example.tlu_gpms_system.features.defense.service.DefenseLockService;
 import org.springframework.transaction.annotation.Isolation;
+import com.example.tlu_gpms_system.common.utils.mail.NotificationMailSender;
 import com.example.tlu_gpms_system.configuration.exception.AppException;
 import com.example.tlu_gpms_system.configuration.exception.ErrorCode;
 import com.example.tlu_gpms_system.features.account.entity.Account;
@@ -17,6 +18,7 @@ import com.example.tlu_gpms_system.features.defense.dto.request.AssignStudentsRe
 import com.example.tlu_gpms_system.features.defense.dto.request.BatchCreateCouncilRequest;
 import com.example.tlu_gpms_system.features.defense.dto.request.UpdateCouncilRequest;
 import com.example.tlu_gpms_system.features.defense.dto.request.UpdateDefenseDateRequest;
+import com.example.tlu_gpms_system.features.deadline.entity.SemesterDeadline;
 import com.example.tlu_gpms_system.features.deadline.service.DeadlineCheckService;
 import com.example.tlu_gpms_system.features.defense.dto.response.CouncilOverviewResponse;
 import com.example.tlu_gpms_system.features.defense.dto.response.DefenseCouncilResponse;
@@ -53,6 +55,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -76,6 +79,7 @@ public class DefenseCouncilServiceImpl implements DefenseCouncilService {
     private final DeadlineCheckService deadlineCheckService;
     private final DefenseLockService defenseLockService;
     private final DefenseScheduleGuardService scheduleGuardService;
+    private final NotificationMailSender notificationMailSender;
 
     // Số thành viên chuẩn của một Hội đồng (1 Chủ tịch + 1 Thư ký + 3 Ủy viên)
     private static final int COUNCIL_SIZE = 5;
@@ -156,6 +160,8 @@ public class DefenseCouncilServiceImpl implements DefenseCouncilService {
                     "Số lượng hội đồng phải lớn hơn số hội đồng hiện có của ngành trong học kỳ (" + existingCount + ")");
         }
         int toCreate = req.quantity() - existingCount;
+        // Khung bảo vệ của Hội đồng phải nằm trong mốc TO_CHUC_HOI_DONG_BAO_VE
+        requireWithinDefenseDeadline(semester, req.defenseStartTime(), req.defenseEndTime());
 
         Account creator = authenticationService.getAccountInfo();
         List<DefenseCouncil> createdCouncils = new ArrayList<>();
@@ -226,6 +232,10 @@ public class DefenseCouncilServiceImpl implements DefenseCouncilService {
 
         LocalDateTime oldStart = council.getDefenseStartTime();
         boolean timeChanged = !Objects.equals(newStart, oldStart) || !Objects.equals(newEnd, council.getDefenseEndTime());
+        // Chỉ đổi phòng thì không kiểm tra lại mốc; đổi ngày giờ thì khung mới phải nằm trong mốc tổ chức bảo vệ
+        if (timeChanged) {
+            requireWithinDefenseDeadline(council.getSemester(), newStart, newEnd);
+        }
         String oldLocation = council.getLocation();
 
         if (req.defenseStartTime() != null) {
@@ -239,9 +249,9 @@ public class DefenseCouncilServiceImpl implements DefenseCouncilService {
         }
 
         council = councilRepository.save(council);
-        // Đổi phòng Hội đồng: sinh viên chưa xếp ca đi theo phòng mới; ca đã xếp giữ phòng đã ghi trên ca
+        // Đổi phòng Hội đồng: mọi sinh viên chưa bảo vệ xong (kể cả ca đã xếp) dùng phòng mới
         if (!Objects.equals(oldLocation, council.getLocation())) {
-            applyRoomToUnscheduled(council);
+            scheduleGuardService.applyCouncilRoom(council);
         }
         if (timeChanged) {
             scheduleGuardService.moveSchedules(List.of(new DefenseScheduleGuardService.CouncilTimeChange(council, oldStart)));
@@ -250,15 +260,6 @@ public class DefenseCouncilServiceImpl implements DefenseCouncilService {
         int studentCount = assignmentRepository.countByCouncilId(council.getId());
 
         return defenseCouncilMapping.toResponse(council, members, studentCount);
-    }
-
-    private void applyRoomToUnscheduled(DefenseCouncil council) {
-        for (DefenseAssignment a : assignmentRepository.findAllByCouncilId(council.getId())) {
-            if (a.getDefenseStatus() != DefenseStatus.SCHEDULED && a.getDefenseStatus() != DefenseStatus.COMPLETED) {
-                a.setRoom(council.getLocation());
-                assignmentRepository.save(a);
-            }
-        }
     }
 
     /**
@@ -441,6 +442,7 @@ public class DefenseCouncilServiceImpl implements DefenseCouncilService {
                 if (existing.getRole() != slot.role()) {
                     existing.setRole(slot.role());
                     existing = memberRepository.save(existing);
+                    mailCouncilMember(council, existing.getTeacher().getAccount(), slot.role());
                 }
                 newMembers.add(existing);
                 continue;
@@ -463,6 +465,7 @@ public class DefenseCouncilServiceImpl implements DefenseCouncilService {
                     .assignedAt(now)
                     .build();
             newMembers.add(memberRepository.save(member));
+            mailCouncilMember(council, teacherAccount, slot.role());
         }
 
         if (newMembers.size() == 5 && chairCount == 1 && secCount == 1) {
@@ -554,6 +557,7 @@ public class DefenseCouncilServiceImpl implements DefenseCouncilService {
                     .build();
 
             assignmentRepository.save(assignment);
+            mailCouncilStudent(council, topic);
         }
 
         List<DefenseCouncilMember> members = memberRepository.findAllByCouncilIdWithTeacherDetails(council.getId());
@@ -633,11 +637,58 @@ public class DefenseCouncilServiceImpl implements DefenseCouncilService {
             assignment.setAssignedBy(currentAccount);
             assignment.setAssignedAt(now);
             assignmentRepository.save(assignment);
+            mailCouncilStudent(target, assignment.getThesisTopic());
         }
 
         List<DefenseCouncilMember> members = memberRepository.findAllByCouncilIdWithTeacherDetails(target.getId());
         int studentCount = assignmentRepository.countByCouncilId(target.getId());
         return defenseCouncilMapping.toResponse(target, members, studentCount);
+    }
+
+    // Email gửi giảng viên khi được thêm vào Hội đồng / đổi vai trò (theo mẫu email thành lập Hội đồng của Bộ môn)
+    private void mailCouncilMember(DefenseCouncil council, Account teacherAccount, CouncilMemberRole role) {
+        if (teacherAccount == null) {
+            return;
+        }
+        notificationMailSender.sendToTeacher(teacherAccount,
+                "[GPMS] Tham gia Hội đồng chấm ĐATN " + council.getCode(),
+                String.format("""
+                        Bộ môn trân trọng cảm ơn Thầy/Cô đã nhận lời tham gia Hội đồng chấm đồ án tốt nghiệp %s.
+                        Thầy/Cô tham gia Hội đồng %s với vai trò: %s.
+                        - Thời gian bảo vệ dự kiến: %s
+                        - Địa điểm: %s
+                        Các thông báo tiếp theo (phân công phản biện, lịch bảo vệ) sẽ do Chủ tịch và Thư ký Hội đồng triển khai trên hệ thống.
+                        Trân trọng cảm ơn Thầy/Cô!""",
+                        council.getSemester() != null ? council.getSemester().getName() : "",
+                        council.getCode(), role.getDescription(),
+                        councilTimeText(council), council.getLocation() != null ? council.getLocation() : "Sẽ thông báo sau"));
+    }
+
+    // Email gửi sinh viên khi được gán / chuyển vào Hội đồng bảo vệ
+    private void mailCouncilStudent(DefenseCouncil council, ThesisTopic topic) {
+        if (topic.getStudent() == null || topic.getStudent().getAccount() == null) {
+            return;
+        }
+        notificationMailSender.sendToStudent(topic.getStudent().getAccount(),
+                "[GPMS] Phân Hội đồng bảo vệ ĐATN",
+                String.format("""
+                        Đồ án tốt nghiệp "%s" của bạn đã được phân vào Hội đồng bảo vệ %s.
+                        - Thời gian bảo vệ dự kiến: %s
+                        - Địa điểm: %s
+                        Lịch phản biện và ca bảo vệ cụ thể sẽ được thông báo sau.""",
+                        topic.getName() != null ? topic.getName() : "",
+                        council.getCode(), councilTimeText(council),
+                        council.getLocation() != null ? council.getLocation() : "Sẽ thông báo sau"));
+    }
+
+    private static final DateTimeFormatter MAIL_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
+
+    private String councilTimeText(DefenseCouncil council) {
+        if (council.getDefenseStartTime() == null || council.getDefenseEndTime() == null) {
+            return "Sẽ thông báo sau";
+        }
+        return council.getDefenseStartTime().format(MAIL_DATE_TIME_FORMATTER)
+                + " - " + council.getDefenseEndTime().format(MAIL_DATE_TIME_FORMATTER);
     }
 
     // Đề tài đủ điều kiện vào Hội đồng: đúng ngành & học kỳ, đã duyệt báo cáo, không bị đình chỉ / hủy
@@ -683,16 +734,25 @@ public class DefenseCouncilServiceImpl implements DefenseCouncilService {
         for (DefenseCouncil council : councils) {
             LocalDateTime oldStart = council.getDefenseStartTime();
             LocalDateTime oldEnd = council.getDefenseEndTime();
-            // Chỉ đổi NGÀY, giữ nguyên giờ (ca sáng/chiều) riêng của từng hội đồng
-            LocalDate newDate = req.defenseStartTime().toLocalDate();
+            // Đổi khoảng NGÀY (Từ ngày - Đến ngày, có thể nhiều ngày), giữ nguyên giờ riêng của từng hội đồng
+            LocalDate newStartDate = req.defenseStartTime().toLocalDate();
+            LocalDate newEndDate = req.defenseEndTime().toLocalDate();
             if (council.getDefenseStartTime() != null && council.getDefenseEndTime() != null) {
-                council.setDefenseStartTime(council.getDefenseStartTime().toLocalTime().atDate(newDate));
-                council.setDefenseEndTime(council.getDefenseEndTime().toLocalTime().atDate(newDate));
+                LocalDateTime newStart = council.getDefenseStartTime().toLocalTime().atDate(newStartDate);
+                LocalDateTime newEnd = council.getDefenseEndTime().toLocalTime().atDate(newEndDate);
+                // Cùng 1 ngày mà giờ kết thúc cũ không sau giờ bắt đầu cũ thì khung không hợp lệ
+                if (!newEnd.isAfter(newStart)) {
+                    throw new AppException(ErrorCode.COUNCIL_DATES_INVALID);
+                }
+                council.setDefenseStartTime(newStart);
+                council.setDefenseEndTime(newEnd);
             } else {
                 // Hội đồng chưa có giờ: dùng khoảng giờ trong request
                 council.setDefenseStartTime(req.defenseStartTime());
                 council.setDefenseEndTime(req.defenseEndTime());
             }
+            // 1 Hội đồng ra ngoài mốc tổ chức bảo vệ thì từ chối toàn bộ (rollback)
+            requireWithinDefenseDeadline(semester, council.getDefenseStartTime(), council.getDefenseEndTime());
             council = councilRepository.save(council);
             if (!Objects.equals(oldStart, council.getDefenseStartTime())
                     || !Objects.equals(oldEnd, council.getDefenseEndTime())) {
@@ -767,6 +827,23 @@ public class DefenseCouncilServiceImpl implements DefenseCouncilService {
             return String.valueOf(semester.getStartDate().getYear());
         }
         return String.valueOf(java.time.LocalDate.now().getYear());
+    }
+
+    // Khung bảo vệ của Hội đồng phải nằm trong mốc TO_CHUC_HOI_DONG_BAO_VE; mốc chưa đặt hạn cuối thì không giới hạn phía sau
+    private void requireWithinDefenseDeadline(Semester semester, LocalDateTime start, LocalDateTime end) {
+        SemesterDeadline deadline = deadlineCheckService.getToChucHoiDongBaoVeDeadline(semester.getId())
+                .orElseThrow(() -> new AppException(ErrorCode.DEADLINE_NOT_CONFIGURED,
+                        "Chưa thiết lập mốc 'Thời gian tổ chức Hội đồng chấm bảo vệ ĐATN' cho học kỳ"));
+        boolean isOutside = deadline.getStartDate() == null
+                || start == null || start.isBefore(deadline.getStartDate())
+                || (deadline.getEndDate() != null && (end == null || end.isAfter(deadline.getEndDate())));
+        if (isOutside) {
+            DateTimeFormatter formatter = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
+            throw new AppException(ErrorCode.COUNCIL_OUT_OF_DEFENSE_DEADLINE, String.format(
+                    "Thời gian bảo vệ của Hội đồng phải nằm trong mốc Thời gian tổ chức Hội đồng chấm bảo vệ ĐATN: %s - %s",
+                    deadline.getStartDate() != null ? deadline.getStartDate().format(formatter) : "chưa đặt",
+                    deadline.getEndDate() != null ? deadline.getEndDate().format(formatter) : "chưa đặt hạn cuối"));
+        }
     }
 
     private String cleanMajorCode(Major major) {

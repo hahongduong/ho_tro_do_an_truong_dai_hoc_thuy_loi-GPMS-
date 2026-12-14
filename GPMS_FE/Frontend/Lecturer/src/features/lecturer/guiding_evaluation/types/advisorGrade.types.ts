@@ -123,6 +123,8 @@ export interface AdvisorGradeSheet {
   totalScore: number | null
   /** Điểm chính thức – chỉ có khi `SUBMITTED` */
   advisorScore: number | null
+  /** Ngưỡng đạt (5.5): điểm hướng dẫn dưới mức này thì SV trượt, không được phản biện */
+  passScore: number
   /** Lần nộp gần nhất (nộp lại thì cập nhật), `null` khi Nháp */
   submittedAt: string | null
   updatedAt: string

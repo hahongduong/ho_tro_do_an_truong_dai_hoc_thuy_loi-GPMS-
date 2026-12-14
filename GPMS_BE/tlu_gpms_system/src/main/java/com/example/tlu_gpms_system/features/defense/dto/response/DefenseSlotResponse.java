@@ -47,4 +47,6 @@ public class DefenseSlotResponse {
     boolean canSchedule;
     // Người đang đăng nhập được gỡ ca của sinh viên này
     boolean canUnschedule;
+    // Được đưa vào ca khi "Tạo ca bảo vệ": chưa gắn ca; đã có giờ thì giờ cũ sẽ bị ghi đè
+    boolean canAutoAssign;
 }

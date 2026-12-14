@@ -1,9 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import {
-  AlertCircle,
   ArrowLeftRight,
-  CalendarCheck,
-  Check,
   CheckCircle2,
   Filter,
   Loader2,
@@ -499,7 +496,7 @@ export const CouncilAssignPanel: React.FC<CouncilAssignPanelProps> = ({ board })
           <div className="flex-1 min-h-0 bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden flex flex-col">
             <div className="flex-1 overflow-x-auto overflow-y-auto">
               <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 sticky top-0 z-10">
+                <thead className="bg-slate-100 text-slate-700 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 sticky top-0 z-10">
                   <tr>
                     <th className="py-3 px-2 w-9 text-center">
                       {canAssign && (
@@ -518,14 +515,13 @@ export const CouncilAssignPanel: React.FC<CouncilAssignPanelProps> = ({ board })
                     <th className="py-3 px-3.5 min-w-[200px]">Đề tài đồ án & GVHD</th>
                     <th className="py-3 px-3.5 min-w-[180px]">GVPB 1 (Chính)</th>
                     <th className="py-3 px-3.5 min-w-[180px]">GVPB 2 (Đồng phản biện)</th>
-                    <th className="py-3 px-3 w-32 text-center">Trạng thái</th>
                     <th className="py-3 px-2 w-14 text-center">Đổi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredStudents.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="p-10 text-center text-slate-400 italic">
+                      <td colSpan={7} className="p-10 text-center text-slate-400 italic">
                         Không có sinh viên nào khớp bộ lọc hiện tại.
                       </td>
                     </tr>
@@ -534,9 +530,7 @@ export const CouncilAssignPanel: React.FC<CouncilAssignPanelProps> = ({ board })
                       const id = sv.defenseAssignmentPublicId
                       const pair = assignments[id] ?? EMPTY_PAIR
                       const rowEditable = canAssign && sv.canAssignExaminers
-                      const isFullyAssigned = Boolean(pair.gvpb1Id && pair.gvpb2Id)
                       const isChanged = changedIds.has(id)
-                      const hasReviewSchedule = sv.examiners.some((e) => e.reviewDate && e.reviewStartTime)
 
                       const renderSelect = (slot: 1 | 2) => {
                         const value = slot === 1 ? pair.gvpb1Id : pair.gvpb2Id
@@ -613,27 +607,6 @@ export const CouncilAssignPanel: React.FC<CouncilAssignPanelProps> = ({ board })
                           </td>
                           <td className="py-3 px-3.5">{renderSelect(1)}</td>
                           <td className="py-3 px-3.5">{renderSelect(2)}</td>
-                          <td className="py-3 px-3 text-center whitespace-nowrap">
-                            {isChanged ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-100 text-amber-800">
-                                Chưa lưu
-                              </span>
-                            ) : isFullyAssigned ? (
-                              hasReviewSchedule ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-100 text-emerald-800">
-                                  <CalendarCheck className="w-3 h-3" /> Có lịch
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-blue-100 text-[#1565C0]">
-                                  <Check className="w-3 h-3" /> Đủ 2 GVPB
-                                </span>
-                              )
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-100 text-amber-800">
-                                <AlertCircle className="w-3 h-3" /> Chưa đủ
-                              </span>
-                            )}
-                          </td>
                           <td className="py-3 px-2 text-center">
                             <button
                               type="button"

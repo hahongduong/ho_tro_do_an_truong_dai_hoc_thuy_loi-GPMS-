@@ -14,6 +14,12 @@ import {
   computeTopicDeadlineStatus,
   topicProposalService,
 } from '../services/topicProposal.service'
+import { useSupervisorOutlineList } from '@/features/lecturer/outline_review'
+import {
+  isNoRequestRow,
+  type TopicProposalNoRequestRow,
+  type TopicProposalRow,
+} from '../types/topicProposal.types'
 import type {
   TopicProposalCounts,
   TopicProposalTabStatus,
@@ -174,6 +180,46 @@ export function useTopicProposals() {
     [requestsQuery.data],
   )
 
+  // Danh sách sinh viên mình hướng dẫn (dùng chung API + cache với màn Duyệt đề cương)
+  const studentsQuery = useSupervisorOutlineList({
+    semesterId: selectedSemesterId || undefined,
+  })
+
+  // Mỗi đề tài lấy đơn gửi gần nhất; SV chưa có đơn nào → dòng "Chưa gửi"
+  const { studentRows, noRequestRows } = useMemo(() => {
+    const latestByTopic = new Map<string, TopicTitleHistoryResponse>()
+    for (const req of requests) {
+      const current = latestByTopic.get(req.topicPublicId)
+      if (
+        !current ||
+        (Date.parse(req.requestedAt) || 0) > (Date.parse(current.requestedAt) || 0)
+      ) {
+        latestByTopic.set(req.topicPublicId, req)
+      }
+    }
+
+    const seenTopics = new Set<string>()
+    const noRequest: TopicProposalNoRequestRow[] = []
+    for (const s of studentsQuery.data ?? []) {
+      if (!s.topicPublicId || seenTopics.has(s.topicPublicId)) continue
+      seenTopics.add(s.topicPublicId)
+      if (latestByTopic.has(s.topicPublicId)) continue
+      noRequest.push({
+        kind: 'NO_REQUEST',
+        topicPublicId: s.topicPublicId,
+        studentPublicId: s.studentPublicId,
+        studentCode: s.studentCode,
+        studentName: s.studentName,
+        currentTopicName: s.topicName || null,
+      })
+    }
+
+    return {
+      studentRows: [...latestByTopic.values(), ...noRequest] as TopicProposalRow[],
+      noRequestRows: noRequest,
+    }
+  }, [requests, studentsQuery.data])
+
   // 4. Bộ lọc & tìm kiếm
   const [tabStatus, setTabStatus] = useState<TopicProposalTabStatus>('PENDING')
   const [searchQuery, setSearchQuery] = useState('')
@@ -194,24 +240,37 @@ export function useTopicProposals() {
 
   // Counts
   const counts: TopicProposalCounts = useMemo(
-    () => topicProposalService.getCounts(requests),
-    [requests],
+    () =>
+      topicProposalService.getCounts(
+        requests,
+        noRequestRows.length,
+        studentRows.length,
+      ),
+    [requests, noRequestRows.length, studentRows.length],
   )
 
-  // Filtered
-  const filtered = useMemo(() => {
+  // Filtered: tab trạng thái đơn → danh sách đơn; Chưa gửi / Tất cả → danh sách sinh viên
+  const filtered = useMemo<TopicProposalRow[]>(() => {
     const q = searchQuery.trim().toLowerCase()
-    return requests.filter((item) => {
-      const matchQ =
-        !q ||
-        item.studentName.toLowerCase().includes(q) ||
-        item.studentCode.toLowerCase().includes(q) ||
-        item.newName.toLowerCase().includes(q) ||
-        (item.oldName && item.oldName.toLowerCase().includes(q))
-      const matchSt = !tabStatus || item.status === tabStatus
-      return matchQ && matchSt
+    const source: TopicProposalRow[] =
+      tabStatus === ''
+        ? studentRows
+        : tabStatus === 'UNSUBMITTED'
+          ? noRequestRows
+          : requests.filter((item) => item.status === tabStatus)
+
+    if (!q) return source
+    return source.filter((item) => {
+      const names = isNoRequestRow(item)
+        ? [item.currentTopicName]
+        : [item.newName, item.oldName]
+      return (
+        (item.studentName ?? '').toLowerCase().includes(q) ||
+        (item.studentCode ?? '').toLowerCase().includes(q) ||
+        names.some((name) => name?.toLowerCase().includes(q))
+      )
     })
-  }, [requests, searchQuery, tabStatus])
+  }, [requests, studentRows, noRequestRows, searchQuery, tabStatus])
 
   // Pagination
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
@@ -255,7 +314,9 @@ export function useTopicProposals() {
     handleAcademicYearChange,
     deadlineInfo,
     deadlineLoading: deadlineQuery.isLoading,
-    isLoading: requestsQuery.isLoading,
+    isLoading:
+      requestsQuery.isLoading ||
+      ((tabStatus === '' || tabStatus === 'UNSUBMITTED') && studentsQuery.isLoading),
     isFetching: requestsQuery.isFetching,
     isError: requestsQuery.isError,
     refetch: requestsQuery.refetch,

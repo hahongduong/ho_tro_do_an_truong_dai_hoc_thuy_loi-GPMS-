@@ -11,7 +11,7 @@ import {
 import { useMyInfo } from '@/features/auth'
 import { useCurrentSemester, useSemesters } from '@/features/registration_management'
 import { Skeleton } from '@/shared/components/ui'
-import { cn, formatDate, formatStudentSubmittedFileName } from '@/shared/utils'
+import { cn, formatDate, formatStudentDocumentDisplayName } from '@/shared/utils'
 import { DefenseRevisionSection } from '../components/DefenseRevisionSection'
 import { SubmitReportModal } from '../components/SubmitReportModal'
 import { useMyFinalReport, useSubmitFinalReport } from '../hooks/useReportsManagement'
@@ -180,9 +180,10 @@ export default function StudentReportsPage() {
   const histories = reportData?.histories ?? []
   const hasSubmittedBefore = Boolean(reportData?.publicId) || histories.length > 0
   const progressReport = reportData?.progressReport ?? null
-  const studentSubmittedFileName = formatStudentSubmittedFileName(
-    reportData?.studentName || user?.name?.trim(),
-  )
+  const studentName = reportData?.studentName || user?.name?.trim()
+  const reportDisplayFileName = formatStudentDocumentDisplayName(studentName, 'report')
+  const trackingDisplayFileName = formatStudentDocumentDisplayName(studentName, 'tracking')
+  const plagiarismDisplayFileName = formatStudentDocumentDisplayName(studentName, 'plagiarism')
 
   const handleAcademicYearChange = (nextAcademicYear: string) => {
     if (nextAcademicYear === selectedAcademicYear) return
@@ -442,6 +443,7 @@ export default function StudentReportsPage() {
                 progressReport.progressFile,
                 'Phieu_theo_doi_tien_do',
                 'Xem phiếu theo dõi tiến độ',
+                trackingDisplayFileName,
               )}
             </div>
           )}
@@ -526,7 +528,7 @@ export default function StudentReportsPage() {
                         row.finalHistoryFile,
                         'Bao_cao_Final',
                         'Xem tệp báo cáo',
-                        studentSubmittedFileName,
+                        reportDisplayFileName,
                       )}
                     </td>
 
@@ -546,6 +548,7 @@ export default function StudentReportsPage() {
                             row.plagiarismHistoryFile,
                             'Ket_qua_kiem_tra_trung',
                             'Xem file minh chứng kiểm tra trùng lặp',
+                            plagiarismDisplayFileName,
                           )}
                       </div>
                     </td>

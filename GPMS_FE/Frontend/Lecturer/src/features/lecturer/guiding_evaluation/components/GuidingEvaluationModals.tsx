@@ -22,12 +22,16 @@ import {
   Textarea,
 } from "@/shared/components/ui";
 import { isApiError } from "@/shared/types";
-import { cn, formatDate } from "@/shared/utils";
+import {
+  cn,
+  formatDate,
+  formatStudentDocumentDisplayName,
+  formatStudentDocumentDownloadName,
+} from "@/shared/utils";
 import { useSupervisorReportDetail } from "../hooks/useGuidingEvaluation";
 import {
   canLecturerSubmitProgressReport,
   downloadProgressFile,
-  extractProgressFileName,
   formatProgressDeadlineForSupervisor,
   getProgressFileExtensionLabel,
   getProgressUploadBlockedReason,
@@ -41,7 +45,6 @@ import {
   type GuidingFinalReportStatus,
   type SubmitProgressReportPayload,
 } from "../types/guidingEvaluation.types";
-import { toDisplayFileName } from "../utils/guidingEvaluation.utils";
 
 const HISTORY_STATUS_BADGE: Record<
   GuidingFinalReportStatus,
@@ -278,9 +281,10 @@ const UploadTrackingModalContent: React.FC<{
                 error={errors.supervisorNote?.message}
                 hint="Không bắt buộc. Ghi chú sẽ được lưu cùng phiếu theo dõi tiến độ."
               >
+                {/* Cao bằng khung chọn file bên trái (FileDropZone ~156px) */}
                 <Textarea
                   rows={6}
-                  className="resize-none"
+                  className="h-[156px] resize-none"
                   placeholder="VD: Sinh viên hoàn thành đúng tiến độ các tuần, đủ điều kiện xét duyệt..."
                   {...register("supervisorNote")}
                 />
@@ -381,13 +385,7 @@ export const PreviewTrackingModal: React.FC<PreviewTrackingModalProps> = ({
   const detail = detailQuery.data;
   const progress = detail?.progressReport ?? item.progressReport;
   const progressUrl = progress?.progressFile ?? item.progressFileUrl;
-  const docTitle =
-    (progressUrl
-      ? extractProgressFileName(
-          progressUrl,
-          item.fileName || "Phiếu theo dõi tiến độ",
-        )
-      : item.fileName) || "Phiếu theo dõi tiến độ";
+  const docTitle = formatStudentDocumentDisplayName(item.name, "tracking");
   const extLabel = getProgressFileExtensionLabel(progressUrl);
   const canPreviewPdf =
     isSafeProgressFileUrl(progressUrl) && isPdfProgressFileUrl(progressUrl);
@@ -701,14 +699,7 @@ export const StudentReportDetailModal: React.FC<
   const detail = detailQuery.data;
   const histories = detail?.histories ?? [];
   const finalReportUrl = detail?.finalReportFile ?? item.finalReportFile;
-  const finalReportName = toDisplayFileName(
-    finalReportUrl
-      ? extractProgressFileName(
-          finalReportUrl,
-          item.finalReportFileName || "Báo cáo Final",
-        )
-      : item.finalReportFileName || "",
-  );
+  const finalReportName = formatStudentDocumentDisplayName(item.name, "report");
   const progress = detail?.progressReport ?? item.progressReport;
   const canUpload = canLecturerSubmitProgressReport(item);
 
@@ -846,7 +837,11 @@ export const StudentReportDetailModal: React.FC<
                           onClick={() =>
                             void downloadProgressFile(
                               progress.progressFile,
-                              `phieu-tien-do-${item.mssv}.pdf`,
+                              formatStudentDocumentDownloadName(
+                                item.name,
+                                "tracking",
+                                progress.progressFile,
+                              ),
                             )
                           }
                           title="Bấm để tải xuống"
@@ -854,11 +849,9 @@ export const StudentReportDetailModal: React.FC<
                         >
                           <Download className="w-3.5 h-3.5 shrink-0 mt-px" />
                           <span className="break-all">
-                            {toDisplayFileName(
-                              extractProgressFileName(
-                                progress.progressFile,
-                                "Phiếu theo dõi tiến độ",
-                              ),
+                            {formatStudentDocumentDisplayName(
+                              item.name,
+                              "tracking",
                             )}
                           </span>
                         </button>
@@ -899,12 +892,16 @@ export const StudentReportDetailModal: React.FC<
                         {histories.map((hist, index) => {
                           const badge = HISTORY_STATUS_BADGE[hist.status];
                           const submitNumber = histories.length - index;
-                          const histFileName = toDisplayFileName(
-                            extractProgressFileName(
-                              hist.finalHistoryFile,
-                              `Báo cáo lần ${submitNumber}`,
-                            ),
+                          const histFileName = formatStudentDocumentDisplayName(
+                            item.name,
+                            "report",
                           );
+                          const histDownloadName =
+                            formatStudentDocumentDownloadName(
+                              item.name,
+                              "report",
+                              hist.finalHistoryFile,
+                            );
                           return (
                             <tr
                               key={hist.publicId}
@@ -925,7 +922,7 @@ export const StudentReportDetailModal: React.FC<
                                     onClick={() =>
                                       void downloadProgressFile(
                                         hist.finalHistoryFile,
-                                        `bao-cao-final-lan-${submitNumber}-${item.mssv}.pdf`,
+                                        histDownloadName,
                                       )
                                     }
                                     title="Bấm để tải xuống"

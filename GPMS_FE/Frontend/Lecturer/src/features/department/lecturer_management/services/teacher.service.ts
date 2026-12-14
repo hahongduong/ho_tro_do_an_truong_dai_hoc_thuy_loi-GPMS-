@@ -1,6 +1,12 @@
 import { apiClient, API_ENDPOINTS } from '@/shared/api'
 import type { ApiResponse, SpringPage } from '@/shared/types'
-import { compactParams, toSpringPage, type RawSpringPage } from '@/shared/utils'
+import {
+  compactParams,
+  getFilenameFromDisposition,
+  toSpringPage,
+  type DownloadedFile,
+  type RawSpringPage,
+} from '@/shared/utils'
 import type { MajorOption } from '@/features/department/student_management'
 import type {
   AcademicTitle,
@@ -20,6 +26,8 @@ const TEACHER = API_ENDPOINTS.departmentTeacher
 
 // BE đọc file Excel tối đa 50MB, có thể lâu hơn timeout mặc định 30 giây của apiClient
 const IMPORT_TIMEOUT_MS = 5 * 60 * 1000
+// Sinh file Excel toàn bộ giảng viên có thể lâu hơn timeout mặc định
+const EXPORT_TIMEOUT_MS = 2 * 60 * 1000
 
 // 4 bản ghi học hàm, học vị được backend gieo mầm mặc định trong ApplicationInitConfig
 export const DEFAULT_ACADEMIC_TITLES: AcademicTitle[] = [
@@ -29,6 +37,29 @@ export const DEFAULT_ACADEMIC_TITLES: AcademicTitle[] = [
   { id: 4, code: 'PROFESSOR', name: 'Giáo sư', abbreviation: 'GS.TS.', sortOrder: 4 },
 ]
 
+// Bỏ các bộ lọc rỗng / "tất cả" trước khi gửi lên /teacher/all và /teacher/export
+function toAllListQuery(params: TeacherAllListParams): Record<string, string | boolean> {
+  const cleanParams: Record<string, string | boolean> = {}
+  if (params.semesterId && params.semesterId !== 'all') {
+    cleanParams.semesterId = params.semesterId
+  }
+  if (params.keyword?.trim()) {
+    cleanParams.keyword = params.keyword.trim()
+  } else if (params.name?.trim()) {
+    cleanParams.keyword = params.name.trim()
+  }
+  if (params.majorId?.trim()) {
+    cleanParams.majorId = params.majorId.trim()
+  }
+  if (params.unitType && params.unitType !== 'ALL' && (params.unitType as string) !== '') {
+    cleanParams.unitType = params.unitType
+  }
+  if (params.isAssigned !== undefined) {
+    cleanParams.isAssigned = params.isAssigned
+  }
+  return cleanParams
+}
+
 // Giống một @Service: chỉ gọi API và bóc wrapper ApiResponse, không xử lý giao diện
 export const teacherService = {
   // GET /teacher/all?semesterId=...&keyword=...&majorId=...&unitType=...&isAssigned=...
@@ -37,30 +68,28 @@ export const teacherService = {
     params: TeacherAllListParams,
     config?: { skipErrorToast?: boolean },
   ): Promise<TeacherListItem[]> {
-    const cleanParams: Record<string, any> = {}
-    if (params.semesterId && params.semesterId !== 'all') {
-      cleanParams.semesterId = params.semesterId
-    }
-    if (params.keyword?.trim()) {
-      cleanParams.keyword = params.keyword.trim()
-    } else if (params.name?.trim()) {
-      cleanParams.keyword = params.name.trim()
-    }
-    if (params.majorId?.trim()) {
-      cleanParams.majorId = params.majorId.trim()
-    }
-    if (params.unitType && params.unitType !== 'ALL' && (params.unitType as string) !== '') {
-      cleanParams.unitType = params.unitType
-    }
-    if (params.isAssigned !== undefined) {
-      cleanParams.isAssigned = params.isAssigned
-    }
-
     const res = await apiClient.get<ApiResponse<TeacherListItem[]>>(TEACHER.all, {
-      params: cleanParams,
+      params: toAllListQuery(params),
       skipErrorToast: config?.skipErrorToast,
     })
     return res.data?.data || []
+  },
+
+  // GET /teacher/export (cùng tham số với /teacher/all): file Excel danh sách giảng viên theo bộ lọc
+  async exportTeachers(params: TeacherAllListParams): Promise<DownloadedFile> {
+    const res = await apiClient.get<Blob>(TEACHER.export, {
+      params: toAllListQuery(params),
+      responseType: 'blob',
+      timeout: EXPORT_TIMEOUT_MS,
+    })
+    const filename = getFilenameFromDisposition(
+      res.headers?.['content-disposition'],
+      'danh_sach_giang_vien.xlsx',
+    )
+    const blob = new Blob([res.data], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    return { blob, filename }
   },
 
   // GET /teacher?keyword=...&majorId=...&unitType=...&isAssigned=...&page=0&size=15&sort=name,asc

@@ -85,7 +85,7 @@ Tài liệu hướng dẫn kết nối Frontend với Backend (`tlu_gpms_system`
      - 🛡️ **Kiểm tra tính toàn vẹn nội bộ file PDF:** So khớp điểm số ở mục thông tin và biểu đồ tròn kết quả trên trang 1. Nếu có sự sai lệch $\rightarrow$ chặn và báo lỗi `PLAGIARISM_REPORT_INTERNAL_INCONSISTENCY` (Code 4000).
      - 🛡️ **Đối chiếu 1-1 giữa số GVHD nhập và số liệu trong file:** Tỷ lệ `plagiarismRate` GVHD nhập trên Form phải khớp hoàn toàn với tỷ lệ trích xuất từ file PDF (sai số $< 0.01\%$). Nếu lệch $\rightarrow$ chặn và báo lỗi `PLAGIARISM_SCORE_MISMATCH` (Code 4000).
      - 🛡️ **Kiểm tra ngưỡng tối đa 35%:** Tỷ lệ bóc tách từ file báo cáo không được vượt quá `35.0%` khi duyệt Đạt (`APPROVED`). Nếu vượt $\rightarrow$ báo lỗi `PLAGIARISM_RATE_EXCEEDED` (Code 4000).
-     - 🛡️ **Đối chiếu Mã sinh viên (chống nộp nhầm file của sinh viên khác):** Hệ thống trích xuất mã sinh viên từ mục *Tên tài liệu* trên trang 1 (quy chuẩn: `Lop_MSV_HoTen`, ví dụ `64KTPM3_2251172405_LuongThiThuyLien` $\rightarrow$ MSV `2251172405`) và đối chiếu với mã sinh viên của đề tài đang duyệt. Nếu không tìm thấy MSV $\rightarrow$ `PLAGIARISM_REPORT_STUDENT_ID_NOT_FOUND`; nếu MSV không khớp $\rightarrow$ `PLAGIARISM_REPORT_STUDENT_ID_MISMATCH` (Code 4000).
+     - 🛡️ **Đối chiếu Mã sinh viên (chống nộp nhầm file của sinh viên khác):** Hệ thống tìm các dãy **đúng 10 chữ số đứng riêng** trong mục *Tên tài liệu* trên trang 1 (ví dụ `64KTPM3_2251172405_LuongThiThuyLien` $\rightarrow$ `2251172405`). Có **đúng 1 dãy** và khớp mã SV của đề tài $\rightarrow$ cho qua; có đúng 1 dãy nhưng không khớp $\rightarrow$ `PLAGIARISM_REPORT_STUDENT_ID_MISMATCH` (Code 4000); **không có dãy nào hoặc có từ 2 dãy khác nhau** $\rightarrow$ không chặn, API precheck trả `studentIdStatus: "UNVERIFIED"` và FE hiện dòng chữ vàng *"Thông tin có thể không khớp!"* (GVHD vẫn được Lưu).
 - **Thông báo real-time (SSE)**:
   - Sau khi thẩm định (`APPROVED` / `REQUEST_CHANGES` / `REJECTED`), Backend gửi thông báo SSE cho sinh viên gồm **kết quả, tỷ lệ đạo văn (%) và nhận xét của GVHD**.
 
@@ -100,6 +100,7 @@ Tất cả API trả về cấu trúc wrapper chuẩn `APIResponse<T>` (`{ code:
 | **1. Danh sách báo cáo SV hướng dẫn theo học kỳ & trạng thái** | `GET` | `/report/supervisor-list?semesterId={uuid}&status={status}` | `VIEW_REPORT` hoặc `SUPERVISOR` | `application/json` |
 | **2. Xem chi tiết Báo cáo Final & lịch sử nộp** | `GET` | `/report/{publicId}` | `STUDENT`, `SUPERVISOR`, `VIEW_TOPIC`, `SUBMIT_REPORT` hoặc `VIEW_REPORT` | `application/json` |
 | **3. Nộp file check trùng & Duyệt / Yêu cầu sửa / Từ chối báo cáo** | `PUT` | `/report/{publicId}/review` | `REVIEW_REPORT` hoặc `SUPERVISOR` | `multipart/form-data` |
+| **3b. Đọc trước file check trùng (không lưu) để cảnh báo MSSV** | `POST` | `/report/{publicId}/plagiarism-precheck` | `REVIEW_REPORT` hoặc `SUPERVISOR` | `multipart/form-data` |
 | **4. (Fallback lấy deadline khi danh sách rỗng)** | `GET` | `/api/v1/deadlines?semesterId={uuid}` | `VIEW_SCHEDULE`, `SUPERVISOR`, `ADMIN`, `HEAD_OF_MAJOR`, `STUDENT` | `application/json` |
 
 > **Ghi chú xác thực**: Yêu cầu gửi kèm cookie `access_token` (`withCredentials: true`) hoặc header `Authorization: Bearer <token>`.
@@ -146,7 +147,7 @@ Tất cả API trả về cấu trúc wrapper chuẩn `APIResponse<T>` (`{ code:
   - `plagiarismFile` (`File`, **bắt buộc**): File PDF báo cáo kết quả kiểm tra trùng lặp (Turnitin / KiểmTraTàiLiệu / DoIT...).
     > ⚠️ **Ràng buộc định dạng & Quy chuẩn đặt tên tài liệu**:
     > - Bắt buộc file định dạng **`.pdf`** (Backend phân tích trang 1 bằng PDFBox & Gemini AI Vision), dung lượng **nhỏ hơn 10 MB**.
-    > - File báo cáo PDF cần tuân thủ quy chuẩn đặt tên tài liệu khi quét: **`Lop_MSV_HoTen`** (ví dụ: `64KTPM3_2251172405_LuongThiThuyLien.pdf`) để hệ thống tự động bóc tách và đối chiếu đúng Mã sinh viên của đề tài.
+    > - Tên tài liệu khi quét **nên** chứa Mã sinh viên (ví dụ `64KTPM3_2251172405_LuongThiThuyLien`). Thiếu MSSV hoặc có nhiều dãy 10 số thì vẫn Lưu được, chỉ có cảnh báo vàng ở bước precheck (xem mục 3.4).
   - `decision` (`FinalReportStatus`, **bắt buộc**):
     - Khi `deadlineStatus === "OPEN"`: chỉ nhận `"APPROVED"` hoặc `"REQUEST_CHANGES"`.
     - Khi `deadlineStatus === "EXTENDED"`: chỉ nhận `"APPROVED"` hoặc `"REJECTED"`.
@@ -163,6 +164,30 @@ Tất cả API trả về cấu trúc wrapper chuẩn `APIResponse<T>` (`{ code:
   "code": 1000,
   "message": "Thẩm định báo cáo Final thành công",
   "data": null
+}
+```
+
+### 3.4. Đọc trước file kiểm tra trùng lặp (precheck, không lưu)
+
+- **Endpoint**: `POST /report/{publicId}/plagiarism-precheck`
+- **Content-Type**: `multipart/form-data`, part `plagiarismFile` (`.pdf`, < 10 MB).
+- **Quyền & điều kiện**: giống API 3.3 (chỉ GVHD chính, báo cáo đang `PENDING`). Không kiểm tra hạn nộp, không kiểm tra Phiếu theo dõi tiến độ.
+- **Hành vi**: chỉ đọc trang 1 (PDFBox, file scan thì Gemini), **không upload, không ghi DB, không gửi thông báo**. Không đối chiếu tỷ lệ GVHD nhập, không kiểm tra ngưỡng 35% (các bước này chạy ở API 3.3).
+- **Dùng ở FE**: gọi ngay khi GVHD chọn file trong modal thẩm định.
+  - `MATCHED` $\rightarrow$ không hiện gì.
+  - `UNVERIFIED` $\rightarrow$ một dòng chữ vàng *"Thông tin có thể không khớp!"* dưới ô chọn file, không khóa nút Lưu.
+  - Lỗi `PLAGIARISM_REPORT_STUDENT_ID_MISMATCH` và các lỗi file $\rightarrow$ chữ đỏ dưới ô chọn file.
+  - Mất mạng, lỗi 5xx hoặc AI timeout $\rightarrow$ bỏ qua; bước Lưu vẫn kiểm tra lại đầy đủ.
+- **Response Success (HTTP 200)**:
+
+```json
+{
+  "code": 1000,
+  "data": {
+    "studentIdStatus": "UNVERIFIED",
+    "documentName": "K64_DATN_Dot1_Check_CNTT_64CNTT1_NguyenVanA",
+    "similarityScore": 13.0
+  }
 }
 ```
 
@@ -281,7 +306,6 @@ export const formatReportDeadlineForReview = (
 | **400** | `4000` | `DOCUMENT_FILE_NAME_INVALID` | Tên file không đúng định dạng! Vui lòng đổi tên file theo định dạng Tenlop_MaSV_HoVaTen (VD: DHKTPM17A_22110001_NguyenVanAn.pdf) | **Sai định dạng tên file (`Tenlop_MaSV_HoVaTen`)** $\rightarrow$ FE nhắc đổi tên file đủ 3 thành phần phân tách bằng `_` |
 | **400** | `4000` | `PLAGIARISM_REPORT_FILE_REQUIRED` | Vui lòng tải lên file PDF báo cáo kiểm tra trùng lặp! | Chưa chọn file báo cáo đạo văn |
 | **400** | `4000` | `PLAGIARISM_SCORE_MISMATCH` | Số liệu không khớp! Tỷ lệ trùng lặp bạn nhập khác với kết quả trong file báo cáo PDF. Vui lòng kiểm tra lại tài liệu! | **Số GVHD gõ khác số đọc được trong PDF** $\rightarrow$ FE báo đỏ nhắc GVHD kiểm tra lại số liệu hoặc file |
-| **400** | `4000` | `PLAGIARISM_REPORT_STUDENT_ID_NOT_FOUND` | Không tìm thấy Mã sinh viên hợp lệ trong mục 'Tên tài liệu' của file báo cáo PDF (Quy chuẩn: Lop_MSV_HoTen)! | Tên tài liệu khi scan không chứa chuỗi 10 chữ số MSV |
 | **400** | `4000` | `PLAGIARISM_REPORT_STUDENT_ID_MISMATCH` | Cảnh báo nhầm tài liệu! File báo cáo PDF có mã sinh viên không khớp với sinh viên đang duyệt. | **Nộp nhầm file của sinh viên khác!** $\rightarrow$ FE popup cảnh báo chọn đúng file SV |
 | **400** | `4000` | `PLAGIARISM_REPORT_DATA_NOT_FOUND` | Không tìm thấy dữ liệu tỷ lệ trùng lặp hợp lệ trên trang 1 của tài liệu. Vui lòng kiểm tra lại đúng mẫu báo cáo PDF! | Trang 1 không đúng định dạng báo cáo kiểm tra trùng lặp chuẩn |
 | **400** | `4000` | `PLAGIARISM_REPORT_INTERNAL_INCONSISTENCY` | Phát hiện bất thường trong file PDF: 'Điểm trùng lặp' ở phần thông tin không khớp với biểu đồ kết quả! | File PDF bị chỉnh sửa hoặc số liệu tiêu đề lệch biểu đồ tròn |
@@ -387,8 +411,6 @@ export const mapPlagiarismReviewError = (errorCode: string | number, backendMess
       return 'Số liệu không khớp! Tỷ lệ trùng lặp bạn nhập trên Form khác với kết quả ghi nhận trong file báo cáo PDF. Vui lòng kiểm tra lại tỷ lệ % đã gõ!';
     case 'PLAGIARISM_REPORT_STUDENT_ID_MISMATCH':
       return 'Cảnh báo nộp nhầm file! Báo cáo PDF có Mã sinh viên không khớp với sinh viên của đề tài đang duyệt. Vui lòng chọn đúng file của sinh viên này!';
-    case 'PLAGIARISM_REPORT_STUDENT_ID_NOT_FOUND':
-      return 'Không tìm thấy Mã sinh viên hợp lệ trong mục "Tên tài liệu" của file báo cáo PDF. Vui lòng kiểm tra file có quy chuẩn đặt tên Lop_MSV_HoTen!';
     case 'PLAGIARISM_RATE_EXCEEDED':
       return 'Tỷ lệ đạo văn trong file báo cáo vượt quá 35.0%. Không đủ điều kiện phê duyệt Đạt!';
     case 'PLAGIARISM_REPORT_INTERNAL_INCONSISTENCY':
@@ -478,7 +500,7 @@ const canReviewFinalReport = (item: ThesisFinalReportResponse): boolean => {
   - `item.deadlineStatus === 'EXTENDED'` $\rightarrow$ Chỉ hiển thị 2 lựa chọn: **Duyệt đạt (`APPROVED`)** (chỉ click được khi `plagiarismRate <= 35%`) và **Không đạt (`REJECTED`)**.
 - **Hướng dẫn Giao diện (UI/UX) cho Form / Modal Thẩm định Báo cáo**:
   - **Gợi ý tải file PDF**: Thêm dòng ghi chú nhỏ bên dưới ô upload file:
-    > *"Lưu ý: Bắt buộc tải lên file PDF kết quả quét đạo văn chuẩn (Turnitin / KiểmTraTàiLiệu / DoIT). Tên file/tài liệu khi quét nên theo chuẩn `Lop_MSV_HoTen` để hệ thống tự động nhận diện và đối chiếu Mã sinh viên."*
+    > *"Lưu ý: Bắt buộc tải lên file PDF kết quả quét đạo văn chuẩn (Turnitin / KiểmTraTàiLiệu / DoIT). Tên tài liệu khi quét nên chứa Mã sinh viên để hệ thống tự động nhận diện và đối chiếu; nếu không có, hệ thống chỉ cảnh báo và vẫn cho phép lưu."*
   - **Gợi ý nhập số liệu**: Thêm tooltip/placeholder:
     > *"Nhập chính xác tỷ lệ % hiển thị trên file PDF (hệ thống sẽ tự động đối chiếu số liệu và cảnh báo nếu có sự sai lệch)."*
   - **Xử lý phản hồi lỗi từ Backend**:

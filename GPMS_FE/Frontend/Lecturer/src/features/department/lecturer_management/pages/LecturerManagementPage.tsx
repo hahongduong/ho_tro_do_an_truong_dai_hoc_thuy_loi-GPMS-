@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react'
-import { Plus, Upload, UserCheck } from 'lucide-react'
+import { Download, Plus, Upload, UserCheck } from 'lucide-react'
 import { Button } from '@/shared/components/ui'
 import { useDebounce } from '@/shared/hooks'
 import { useMajors } from '@/features/department/student_management'
@@ -14,9 +14,14 @@ import { TeacherTable } from '../components/TeacherTable'
 import { SemesterScopeFilter } from '../components/SemesterScopeFilter'
 import { getTeacherId } from '../utils/teacherDisplay'
 import { TeacherToolbar } from '../components/TeacherToolbar'
-import { useManagedMajor, useAllTeachers } from '../hooks/useTeachers'
+import { useManagedMajor, useAllTeachers, useExportTeachers } from '../hooks/useTeachers'
 import { useSemesterScope } from '../hooks/useSemesterScope'
-import type { TeacherSort, TeacherSortField, TeacherListItem } from '../types'
+import type {
+  TeacherAllListParams,
+  TeacherSort,
+  TeacherSortField,
+  TeacherListItem,
+} from '../types'
 import {
   DEFAULT_TEACHER_FILTERS,
   toOrganizationParams,
@@ -85,9 +90,8 @@ export default function LecturerManagementPage() {
     }
   }, [managedMajor, majors, hasInitializedMajor])
 
-  // Khi chọn 'all' năm học hoặc học kỳ: không truyền semesterId cụ thể
-  const isAllScope = selectedSemesterId === 'all' || selectedYear === 'all'
-  const querySemesterId = isAllScope ? undefined : (selectedSemesterId || activeSemesterId)
+  // Luôn lọc theo 1 học kỳ cụ thể (đồng bộ với toàn bộ màn TBM)
+  const querySemesterId = selectedSemesterId || activeSemesterId
 
   // Bộ lọc trạng thái phân công:
   // - undefined: "Tất cả trạng thái" (hiển thị đầy đủ cả Đã phân công và Chưa phân công)
@@ -95,13 +99,8 @@ export default function LecturerManagementPage() {
   // - true: "Đã phân công"
   const effectiveIsAssigned = filters.isAssigned
 
-  // Gọi API /teacher/all lấy toàn bộ danh sách giáo viên hệ thống không phân trang
-  const {
-    data: rawTeachers = [],
-    isPending,
-    isError,
-    isPlaceholderData,
-  } = useAllTeachers({
+  // Bộ lọc đang chọn, dùng chung cho danh sách (/teacher/all) và xuất Excel (/teacher/export)
+  const listParams: TeacherAllListParams = {
     semesterId: querySemesterId,
     keyword: keyword || undefined,
     name: keyword || undefined,
@@ -110,7 +109,16 @@ export default function LecturerManagementPage() {
     ...toOrganizationParams(filters.organization),
     majorName: filters.majorName || undefined,
     isAssigned: effectiveIsAssigned,
-  })
+  }
+
+  // Gọi API /teacher/all lấy toàn bộ danh sách giáo viên hệ thống không phân trang
+  const {
+    data: rawTeachers = [],
+    isPending,
+    isError,
+    isPlaceholderData,
+  } = useAllTeachers(listParams)
+  const exportTeachers = useExportTeachers()
 
   // Lọc danh sách và sắp xếp
   const filteredList = useMemo(() => {
@@ -282,7 +290,7 @@ export default function LecturerManagementPage() {
             type="button"
             disabled={selectedIds.size === 0}
             onClick={() => setAssignOpen(true)}
-            className="h-9 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs disabled:opacity-50"
+            className="h-9 rounded-lg px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-semibold shadow-xs disabled:opacity-50"
           >
             <UserCheck className="w-4 h-4 mr-1.5" />
             Phân công làm GVHD ({selectedIds.size})
@@ -291,19 +299,31 @@ export default function LecturerManagementPage() {
           {/* Nút Import file Excel */}
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             onClick={() => setImportOpen(true)}
+            className="h-9 rounded-lg border border-sky-200 bg-sky-100 px-4 text-[13px] font-semibold text-sky-800 hover:bg-sky-200 hover:text-sky-800"
+          >
+            <Upload className="w-4 h-4 mr-1.5 text-sky-700" />
+            Import File
+          </Button>
+
+          {/* Nút Export file Excel theo bộ lọc đang chọn */}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={exportTeachers.isPending}
+            onClick={() => exportTeachers.mutate(listParams)}
             className="h-9 px-3.5 text-xs font-semibold text-slate-700 shadow-2xs"
           >
-            <Upload className="w-4 h-4 mr-1.5 text-slate-500" />
-            Import File
+            <Download className="w-4 h-4 mr-1.5 text-slate-500" />
+            {exportTeachers.isPending ? 'Đang xuất file...' : 'Export File (.xlsx)'}
           </Button>
 
           {/* Nút Thêm giảng viên thủ công */}
           <Button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="h-9 px-4 bg-[#1565C0] hover:bg-[#0D47A1] text-white text-xs font-semibold shadow-xs"
+            className="h-9 rounded-lg px-4 bg-[#1565C0] hover:bg-[#0D47A1] text-white text-[13px] font-semibold shadow-xs"
           >
             <Plus className="w-4 h-4 mr-1.5" />
             Thêm giảng viên

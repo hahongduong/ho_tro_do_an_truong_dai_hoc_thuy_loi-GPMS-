@@ -101,6 +101,7 @@ public final class DefenseScoreBoardAssembler {
         boolean submitted = sheet != null && sheet.getStatus() == EvaluationSheetStatus.SUBMITTED;
 
         DefenseScoreEntryResponse.DefenseScoreEntryResponseBuilder b = DefenseScoreEntryResponse.builder()
+                .graderPublicId(teacher.getPublicId())
                 .teacherName(fullName(teacher.getAccount()))
                 .status(sheet == null ? ScoreEntryStatus.NOT_STARTED
                         : submitted ? ScoreEntryStatus.SUBMITTED : ScoreEntryStatus.DRAFT)

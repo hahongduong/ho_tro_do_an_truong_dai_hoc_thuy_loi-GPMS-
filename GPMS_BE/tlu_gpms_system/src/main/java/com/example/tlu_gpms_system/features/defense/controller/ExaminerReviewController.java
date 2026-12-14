@@ -3,9 +3,8 @@ package com.example.tlu_gpms_system.features.defense.controller;
 import com.example.tlu_gpms_system.common.dto.APIResponse;
 import com.example.tlu_gpms_system.features.defense.dto.request.AssignExaminersRequest;
 import com.example.tlu_gpms_system.features.defense.dto.request.BatchAssignExaminersRequest;
-import com.example.tlu_gpms_system.features.defense.dto.request.ExaminerDecisionRequest;
 import com.example.tlu_gpms_system.features.defense.dto.request.ExaminerEvaluationRequest;
-import com.example.tlu_gpms_system.features.defense.dto.request.ScheduleExaminerReviewRequest;
+import com.example.tlu_gpms_system.features.defense.dto.request.ScheduleExaminerReviewBatchRequest;
 import com.example.tlu_gpms_system.features.defense.dto.response.CouncilExaminerBoardResponse;
 import com.example.tlu_gpms_system.features.defense.dto.response.ExaminerEvaluationResponse;
 import com.example.tlu_gpms_system.features.defense.dto.response.MyCouncilResponse;
@@ -106,6 +105,18 @@ public class ExaminerReviewController {
     // ===================== Giảng viên phản biện =====================
 
     /**
+     * Danh sách sinh viên giảng viên đang đăng nhập phản biện trong 1 Hội đồng.
+     */
+    @GetMapping("/defense-council/{councilPublicId}/examiner-assignment/my")
+    public APIResponse<List<MyExaminerAssignmentResponse>> getMyExaminerAssignmentsOfCouncil(
+            @PathVariable UUID councilPublicId) {
+        return APIResponse.<List<MyExaminerAssignmentResponse>>builder()
+                .code(1000)
+                .data(examinerReviewService.getMyExaminerAssignmentsOfCouncil(councilPublicId))
+                .build();
+    }
+
+    /**
      * Danh sách sinh viên mà giảng viên đang đăng nhập được phân công phản biện.
      */
     @GetMapping("/examiner-assignment/my")
@@ -118,16 +129,16 @@ public class ExaminerReviewController {
     }
 
     /**
-     * Pha 2: GVPB tạo / sửa lịch phản biện cho suất của mình (2 GVPB có lịch độc lập).
+     * Pha 2: GVPB xếp 1 lịch phản biện chung (không còn xếp lịch riêng từng sinh viên) cho nhiều sinh viên mình phản biện trong Hội đồng.
      */
-    @PutMapping("/examiner-assignment/{examinerAssignmentPublicId}/schedule")
-    public APIResponse<Void> scheduleExaminerReview(
-            @PathVariable UUID examinerAssignmentPublicId,
-            @Valid @RequestBody ScheduleExaminerReviewRequest request) {
-        examinerReviewService.scheduleExaminerReview(examinerAssignmentPublicId, request);
+    @PutMapping("/defense-council/{councilPublicId}/examiner-schedule")
+    public APIResponse<Void> scheduleExaminerReviewBatch(
+            @PathVariable UUID councilPublicId,
+            @Valid @RequestBody ScheduleExaminerReviewBatchRequest request) {
+        int count = examinerReviewService.scheduleExaminerReviewBatch(councilPublicId, request);
         return APIResponse.<Void>builder()
                 .code(1000)
-                .message("Cập nhật lịch phản biện thành công")
+                .message("Đã xếp lịch phản biện chung cho " + count + " sinh viên")
                 .build();
     }
 
@@ -167,20 +178,6 @@ public class ExaminerReviewController {
         return APIResponse.<Void>builder()
                 .code(1000)
                 .message(request.isSubmit() ? "Nộp phiếu chấm phản biện thành công" : "Lưu nháp phiếu chấm phản biện thành công")
-                .build();
-    }
-
-    /**
-     * Pha 3: GVPB quyết định Đồng ý / Không đồng ý cho sinh viên ra Hội đồng.
-     */
-    @PatchMapping("/examiner-assignment/{examinerAssignmentPublicId}/decision")
-    public APIResponse<Void> decide(
-            @PathVariable UUID examinerAssignmentPublicId,
-            @Valid @RequestBody ExaminerDecisionRequest request) {
-        examinerReviewService.decide(examinerAssignmentPublicId, request);
-        return APIResponse.<Void>builder()
-                .code(1000)
-                .message("Cập nhật quyết định phản biện thành công")
                 .build();
     }
 

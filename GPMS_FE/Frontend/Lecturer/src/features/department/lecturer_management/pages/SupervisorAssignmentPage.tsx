@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '@/shared/components/feedback'
 import { ApiError } from '@/shared/types'
@@ -96,15 +96,8 @@ export default function SupervisorAssignmentPage() {
     retry: false,
   })
 
-  const [quotaOverrides, setQuotaOverrides] = useState<Record<string, number>>({})
-
   // Danh sách toàn bộ GVHD của học kỳ này cho màn Overview
-  const overviewLecturers = useMemo(() => {
-    return remoteLecturers.map((l) => ({
-      ...l,
-      quota: quotaOverrides[l.id] ?? l.quota,
-    }))
-  }, [remoteLecturers, quotaOverrides])
+  const overviewLecturers = remoteLecturers
 
   // Danh sách sinh viên
   const students = useMemo(() => {
@@ -141,10 +134,7 @@ export default function SupervisorAssignmentPage() {
           ),
         )
 
-        const quota =
-          quotaOverrides[remoteLec.id] ??
-          matchedWorkspace?.quota ??
-          remoteLec.quota
+        const quota = matchedWorkspace?.quota ?? remoteLec.quota
 
         // Đếm số sinh viên đang nhận từ danh sách students của workspace nếu có
         const assignedFromStudents = students.filter(
@@ -181,118 +171,27 @@ export default function SupervisorAssignmentPage() {
       )
     }
 
-    return list.map((l) => ({
-      ...l,
-      quota: quotaOverrides[l.id] ?? l.quota,
-    }))
-  }, [remoteLecturers, workspace, students, quotaOverrides, termName, selectedYear, managedMajor?.name])
+    return list
+  }, [remoteLecturers, workspace, students, termName, selectedYear, managedMajor?.name])
 
-  // Storage key cho trạng thái khóa của kỳ / năm học hiện tại
-  const lockStorageKey = useMemo(() => {
-    return `tbm_assignment_locked_${selectedYear}_${selectedSemesterId || 'current'}`
-  }, [selectedYear, selectedSemesterId])
-
-  // Trạng thái khóa cục bộ kết hợp với localStorage và dữ liệu backend
-  const [localLockOverride, setLocalLockOverride] = useState<boolean | null>(() => {
-    try {
-      const saved = localStorage.getItem(`tbm_assignment_locked_${selectedYear}_${selectedSemesterId || 'current'}`)
-      return saved !== null ? saved === 'true' : null
-    } catch {
-      return null
-    }
-  })
-
-  const [localLockedAt, setLocalLockedAt] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(`tbm_assignment_locked_at_${selectedYear}_${selectedSemesterId || 'current'}`)
-    } catch {
-      return null
-    }
-  })
-
-  const [localLockedBy, setLocalLockedBy] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(`tbm_assignment_locked_by_${selectedYear}_${selectedSemesterId || 'current'}`)
-    } catch {
-      return null
-    }
-  })
-
-  // Cập nhật local state khi người dùng đổi năm hoặc kỳ
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(lockStorageKey)
-      setLocalLockOverride(saved !== null ? saved === 'true' : null)
-      setLocalLockedAt(
-        localStorage.getItem(`tbm_assignment_locked_at_${selectedYear}_${selectedSemesterId || 'current'}`),
-      )
-      setLocalLockedBy(
-        localStorage.getItem(`tbm_assignment_locked_by_${selectedYear}_${selectedSemesterId || 'current'}`),
-      )
-    } catch {
-      setLocalLockOverride(null)
-      setLocalLockedAt(null)
-      setLocalLockedBy(null)
-    }
-  }, [lockStorageKey, selectedYear, selectedSemesterId])
-
-  // Khi dữ liệu backend workspace trả về
-  useEffect(() => {
-    if (workspace && typeof workspace.isLocked === 'boolean' && localLockOverride === null) {
-      setLocalLockOverride(workspace.isLocked)
-      if (workspace.lockedAt) setLocalLockedAt(workspace.lockedAt)
-      if (workspace.lockedByName) setLocalLockedBy(workspace.lockedByName)
-    }
-  }, [workspace, localLockOverride])
-
-  const isLocked = localLockOverride ?? workspace?.isLocked ?? false
-  const lockedAt = localLockedAt ?? workspace?.lockedAt ?? null
-  const lockedByName = localLockedBy ?? workspace?.lockedByName ?? null
+  // Trạng thái khóa lấy trực tiếp từ backend (nguồn chuẩn). Trước đây ưu tiên giá trị lưu trong
+  // localStorage nên khi mở lại trang có thể hiện sai trạng thái so với DB (STC036).
+  const isLocked = workspace?.isLocked ?? false
+  const rawLockedAt = workspace?.lockedAt ?? null
+  const lockedAt = useMemo(() => {
+    if (!rawLockedAt) return null
+    const d = new Date(rawLockedAt)
+    if (Number.isNaN(d.getTime())) return rawLockedAt
+    return d.toLocaleString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    })
+  }, [rawLockedAt])
+  const lockedByName = workspace?.lockedByName ?? null
   const counts = workspace?.counts
-
-  const handleUpdateQuota = async (id: string, quota: number) => {
-    const target =
-      overviewLecturers.find((l) => l.id === id) ||
-      workspaceLecturers.find((l) => l.id === id)
-
-    // Ràng buộc số lượng SV: Chặn nếu hạn mức mới nhỏ hơn số lượng SV đang hướng dẫn
-    const currentAssigned = target?.assigned ?? 0
-    if (target && quota < currentAssigned) {
-      toast.warning(
-        `Không thể giảm hạn mức xuống ${quota} vì giảng viên ${target.name} hiện đang hướng dẫn ${currentAssigned} sinh viên.`,
-      )
-      return
-    }
-
-    const targetIdentifier =
-      target?.teacherId ??
-      target?.advisorId ??
-      target?.teacherCode ??
-      target?.teacherPublicId ??
-      id
-
-    setQuotaOverrides((prev) => ({ ...prev, [id]: quota }))
-    try {
-      await supervisorService.updateLecturerQuota({
-        teacherOrAdvisorId: targetIdentifier,
-        quota,
-        semesterId: effectiveSemesterId,
-      })
-      toast.success('Cập nhật chỉ tiêu thành công')
-      queryClient.invalidateQueries({ queryKey: ['advisor-workspace'] })
-      queryClient.invalidateQueries({ queryKey: ['supervisors'] })
-    } catch (err: unknown) {
-      setQuotaOverrides((prev) => {
-        const next = { ...prev }
-        delete next[id]
-        return next
-      })
-      // Lỗi từ BE (ApiError) đã được interceptor toast đúng lý do → chỉ báo chung khi lỗi không đến từ API
-      if (!(err instanceof ApiError)) {
-        toast.error('Không thể cập nhật hạn mức giáo viên hướng dẫn')
-      }
-    }
-  }
 
   const handleRemoveLecturer = async (id: string) => {
     const target =
@@ -430,43 +329,6 @@ export default function SupervisorAssignmentPage() {
           toast.info('Đã mở khóa danh sách phân công. Bạn có thể chỉnh sửa GVHD 1 và 2.')
         }
 
-      const nowStr = new Date().toLocaleString('vi-VN', {
-        hour: '2-digit',
-        minute: '2-digit',
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-      })
-
-        setLocalLockOverride(nextLockState)
-        if (nextLockState) {
-          setLocalLockedAt(nowStr)
-          setLocalLockedBy('Trưởng bộ môn')
-          try {
-            localStorage.setItem(lockStorageKey, 'true')
-            localStorage.setItem(
-              `tbm_assignment_locked_at_${selectedYear}_${selectedSemesterId || 'current'}`,
-              nowStr,
-            )
-            localStorage.setItem(
-              `tbm_assignment_locked_by_${selectedYear}_${selectedSemesterId || 'current'}`,
-              'Trưởng bộ môn',
-            )
-          } catch { }
-        } else {
-          setLocalLockedAt(null)
-          setLocalLockedBy(null)
-          try {
-            localStorage.setItem(lockStorageKey, 'false')
-            localStorage.removeItem(
-              `tbm_assignment_locked_at_${selectedYear}_${selectedSemesterId || 'current'}`,
-            )
-            localStorage.removeItem(
-              `tbm_assignment_locked_by_${selectedYear}_${selectedSemesterId || 'current'}`,
-            )
-          } catch { }
-        }
-
         await queryClient.invalidateQueries({ queryKey: ['advisor-workspace'] })
         await queryClient.invalidateQueries({ queryKey: ['supervisors'] })
         return true
@@ -503,7 +365,6 @@ export default function SupervisorAssignmentPage() {
           lockedByName={lockedByName}
           onYearChange={onYearChange}
           onSemesterChange={onSemesterChange}
-          onUpdateQuota={handleUpdateQuota}
           onRemoveLecturer={handleRemoveLecturer}
           onOpenWorkspace={() => {
             if (selectedSemesterId === 'all' && effectiveSemesterId) {

@@ -209,7 +209,7 @@ class QuanLySVPhanBienIntegrationTest {
     @IntegrationTestCase(id = "ITC319", function = FN_SCHEDULE,
             description = "Verify that scheduling a review session is rejected when the \"Hạn nộp phiếu chấm phản biện\" deadline is not configured",
             procedure = "1. Log in as the Examiner.\n"
-                    + "2. Call PUT /examiner-assignment/{assignment id}/schedule with date 26/11/2026, 08:00 - 09:00, location \"P.301\".",
+                    + "2. Call PUT /defense-council/{council id}/examiner-schedule (common schedule) for 1 student with date 26/11/2026, 08:00 - 09:00, location \"P.301\".",
             expected = "1. The API returns HTTP 400 with code = 3064 and message \"" + SCHEDULE_MSG + "\".\n"
                     + "2. Data: the review schedule is unchanged.",
             precondition = PRE_CLOSED)
@@ -217,9 +217,9 @@ class QuanLySVPhanBienIntegrationTest {
         JsonNode a = pick(false);
         String id = a.path("examinerAssignmentPublicId").asText();
         Map<String, Object> before = eaRow(id);
-        JsonNode res = expect(mockMvc.perform(put("/examiner-assignment/" + id + "/schedule").cookie(examiner)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"reviewDate\":\"2026-11-26\",\"reviewStartTime\":\"08:00\",\"reviewEndTime\":\"09:00\",\"reviewLocation\":\"P.301\"}"))
+        JsonNode res = expect(mockMvc.perform(put("/defense-council/" + a.path("councilPublicId").asText() + "/examiner-schedule")
+                .cookie(examiner).contentType(MediaType.APPLICATION_JSON)
+                .content(scheduleBody(id)))
                 .andReturn(), 400, 3064);
         assertThat(res.path("message").asText()).isEqualTo(SCHEDULE_MSG);
         assertThat(eaRow(id)).isEqualTo(before);
@@ -287,18 +287,25 @@ class QuanLySVPhanBienIntegrationTest {
     @SecurityTestCase(id = "TC-SEC-105", scenario = "An unauthenticated user calls the review scheduling API",
             roleSession = "Not logged in (no session cookie)", technique = Technique.EP,
             given = "No login cookie is sent",
-            when = "PUT /examiner-assignment/{assignment id}/schedule",
+            when = "PUT /defense-council/{council id}/examiner-schedule (common schedule)",
             then = "HTTP 401, code = 2000; the review schedule is unchanged")
     void TC_SEC_105_anonymous_schedule() throws Exception {
-        String id = myAssignments().get(0).path("examinerAssignmentPublicId").asText();
+        JsonNode a = myAssignments().get(0);
+        String id = a.path("examinerAssignmentPublicId").asText();
         Map<String, Object> before = eaRow(id);
-        expect(mockMvc.perform(put("/examiner-assignment/" + id + "/schedule").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"reviewDate\":\"2026-11-26\",\"reviewStartTime\":\"08:00\",\"reviewEndTime\":\"09:00\",\"reviewLocation\":\"P.301\"}"))
+        expect(mockMvc.perform(put("/defense-council/" + a.path("councilPublicId").asText() + "/examiner-schedule")
+                .contentType(MediaType.APPLICATION_JSON).content(scheduleBody(id)))
                 .andReturn(), 401, 2000);
         assertThat(eaRow(id)).isEqualTo(before);
     }
 
     // ================================================================ helpers
+
+    /** Body xếp lịch chung cho 1 sinh viên: 26/11/2026, 08:00 - 09:00, phòng P.301 */
+    private static String scheduleBody(String examinerAssignmentPublicId) {
+        return "{\"examinerAssignmentPublicIds\":[\"" + examinerAssignmentPublicId + "\"],"
+                + "\"reviewDate\":\"2026-11-26\",\"reviewStartTime\":\"08:00\",\"reviewEndTime\":\"09:00\",\"reviewLocation\":\"P.301\"}";
+    }
 
     private JsonNode myAssignments() throws Exception {
         return expect(mockMvc.perform(get("/examiner-assignment/my").param("semesterId", semesterPublicId).cookie(examiner)).andReturn(), 200, 1000)

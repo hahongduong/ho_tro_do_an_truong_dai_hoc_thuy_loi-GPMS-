@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-/** Form tạo hội đồng: số lượng + khoảng ngày bảo vệ chung */
+/** Form tạo hội đồng: số lượng + khoảng ngày bảo vệ */
 export const createCouncilFormSchema = z
   .object({
     quantity: z
@@ -57,14 +57,6 @@ export interface CreateCouncilBatchRequest {
   defenseEndTime: string
 }
 
-/** Sửa ngày bảo vệ chung cho mọi hội đồng của ngành trong học kỳ */
-export interface UpdateCommonDefenseDateRequest {
-  semesterId: number | string
-  majorId: number | string
-  defenseStartTime: string
-  defenseEndTime: string
-}
-
 /** Trạng thái mốc THANH_LAP_HOI_DONG */
 export type FormationMilestoneState = 'LOADING' | 'NOT_CONFIGURED' | 'NOT_STARTED' | 'OPEN' | 'CLOSED'
 
@@ -74,22 +66,32 @@ export interface FormationMilestone {
   endDate: string | null
 }
 
-/** Form sửa ngày bảo vệ chung */
-export const editDefenseDateFormSchema = z
-  .object({
-    startDate: z.string().min(1, 'Vui lòng chọn ngày bắt đầu bảo vệ'),
-    endDate: z.string().min(1, 'Vui lòng chọn ngày kết thúc bảo vệ'),
-  })
-  .refine((d) => !d.startDate || !d.endDate || d.endDate >= d.startDate, {
-    message: 'Ngày kết thúc không được nhỏ hơn ngày bắt đầu',
-    path: ['endDate'],
-  })
-
-export type EditDefenseDateFormValues = z.infer<typeof editDefenseDateFormSchema>
-
 export interface UpdateCouncilLocationRequest {
   location: string
 }
+
+/** Sửa ngày giờ bảo vệ của 1 hội đồng (PATCH /defense-council/{id}) */
+export interface UpdateCouncilTimeRequest {
+  defenseStartTime: string
+  defenseEndTime: string
+}
+
+/** Form sửa ngày giờ bảo vệ của 1 hội đồng */
+export const editCouncilTimeFormSchema = z
+  .object({
+    startDate: z.string().min(1, 'Vui lòng chọn ngày bắt đầu bảo vệ'),
+    startTime: z.string().min(1, 'Vui lòng chọn giờ bắt đầu'),
+    endDate: z.string().min(1, 'Vui lòng chọn ngày kết thúc bảo vệ'),
+    endTime: z.string().min(1, 'Vui lòng chọn giờ kết thúc'),
+  })
+  .refine(
+    (d) =>
+      !d.startDate || !d.startTime || !d.endDate || !d.endTime ||
+      `${d.endDate}T${d.endTime}` > `${d.startDate}T${d.startTime}`,
+    { message: 'Thời gian kết thúc phải sau thời gian bắt đầu', path: ['endTime'] },
+  )
+
+export type EditCouncilTimeFormValues = z.infer<typeof editCouncilTimeFormSchema>
 
 export interface CandidateTeacher {
   teacherId: number
@@ -112,7 +114,7 @@ export interface EligibleStudent {
   thesisTopicPublicId: string
   studentCode: string
   studentName: string
-  topicTitle: string
+  topicName: string
   councilName?: string
 }
 

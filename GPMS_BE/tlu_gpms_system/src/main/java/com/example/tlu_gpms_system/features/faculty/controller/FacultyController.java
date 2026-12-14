@@ -2,6 +2,8 @@ package com.example.tlu_gpms_system.features.faculty.controller;
 
 import com.example.tlu_gpms_system.common.dto.APIResponse;
 import com.example.tlu_gpms_system.common.dto.PageResponse;
+import com.example.tlu_gpms_system.configuration.exception.AppException;
+import com.example.tlu_gpms_system.configuration.exception.ErrorCode;
 import com.example.tlu_gpms_system.features.faculty.dto.request.FacultyCreationRequest;
 import com.example.tlu_gpms_system.features.faculty.dto.request.FacultyUpdateRequest;
 import com.example.tlu_gpms_system.features.faculty.dto.request.MajorCreationRequest;
@@ -43,7 +45,7 @@ public class FacultyController {
             default -> "createdAt";
         };
         Sort.Direction direction = "ASC".equalsIgnoreCase(sortDir) ? Sort.Direction.ASC : Sort.Direction.DESC;
-        Pageable pageable = PageRequest.of(page, size, Sort.by(direction, validSortBy));
+        Pageable pageable = toPageable(page, size, Sort.by(direction, validSortBy));
 
         return APIResponse.<PageResponse<FacultyResponse>>builder()
                 .code(1000)
@@ -114,7 +116,7 @@ public class FacultyController {
             default -> "createdAt";
         };
         Sort.Direction direction = "ASC".equalsIgnoreCase(sortDir) ? Sort.Direction.ASC : Sort.Direction.DESC;
-        Pageable pageable = PageRequest.of(page, size, Sort.by(direction, validSortBy));
+        Pageable pageable = toPageable(page, size, Sort.by(direction, validSortBy));
 
         return APIResponse.<PageResponse<MajorResponse>>builder()
                 .code(1000)
@@ -132,5 +134,13 @@ public class FacultyController {
                 .code(1000)
                 .message("Thêm mới ngành thành công")
                 .build();
+    }
+
+    // page âm hoặc size < 1 làm PageRequest.of ném IllegalArgumentException (500) -> trả 400 INVALID_REQUEST
+    private Pageable toPageable(int page, int size, Sort sort) {
+        if (page < 0 || size < 1) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+        return PageRequest.of(page, size, sort);
     }
 }

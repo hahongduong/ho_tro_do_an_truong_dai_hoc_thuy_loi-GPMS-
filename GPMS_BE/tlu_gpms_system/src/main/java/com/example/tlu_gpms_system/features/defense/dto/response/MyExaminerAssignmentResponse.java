@@ -37,7 +37,18 @@ public class MyExaminerAssignmentResponse {
     String studentCode;
     String studentName;
     String className;
+    // Ngành học (ngành của Hội đồng) – hiển thị trên phiếu phản biện giống phiếu Hội đồng
+    String majorName;
     String topicName;
+
+    // Đơn vị công tác của chính GVPB đang đăng nhập (cùng nguồn với phiếu chấm .docx)
+    String examinerOrganization;
+
+    // Thông tin hướng dẫn của đề tài; null = chưa có dữ liệu
+    String supervisorName;
+    String coSupervisorName;
+    BigDecimal advisorScore; // null khi GVPB chưa nộp phiếu của mình
+    Double plagiarismRate; // % trùng lặp GVHD ghi nhận trên Báo cáo Final
 
     DefenseStatus defenseStatus;
 

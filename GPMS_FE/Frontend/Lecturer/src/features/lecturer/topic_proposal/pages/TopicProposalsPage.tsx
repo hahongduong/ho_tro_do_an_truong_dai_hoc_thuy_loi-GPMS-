@@ -1,7 +1,7 @@
 import { useRef } from 'react'
+import { LecturerSectionTabs } from '@/features/lecturer/layouts'
 import {
   Clock,
-  Eye,
   Inbox,
   Search,
 } from 'lucide-react'
@@ -13,10 +13,12 @@ import {
   TopicTitleHistoryModal,
 } from '../components/TopicProposalModals'
 import { useTopicProposals } from '../hooks/useTopicProposals'
-import type {
-  TopicDeadlineInfo,
-  TopicProposalTabStatus,
-  TopicTitleHistoryResponse,
+import {
+  isNoRequestRow,
+  type TopicDeadlineInfo,
+  type TopicProposalRow,
+  type TopicProposalTabStatus,
+  type TopicTitleHistoryResponse,
 } from '../types/topicProposal.types'
 
 function getRemainingTime(endDate: string): string {
@@ -92,24 +94,24 @@ export default function TopicProposalsPage() {
 
   return (
     <div
-      className="h-full flex flex-col min-h-0 bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden select-none"
+      className="h-full flex flex-col min-h-0 gap-3 select-none"
       style={{
         fontFamily:
           '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       }}
     >
-      {/* 1. HEADER: HỌC KỲ, THỜI HẠN, TABS VÀ TÌM KIẾM */}
-      <div className="px-4 pt-4 pb-3 sm:px-5 border-b border-slate-100 flex flex-col gap-3 shrink-0 bg-white">
+      {/* 1. HEADER: HỌC KỲ, THỜI HẠN, TABS VÀ TÌM KIẾM (đặt trực tiếp trên nền trang giống TBM) */}
+      <div className="flex flex-col gap-3 shrink-0">
         {/* Hàng trên: Bộ chọn năm học, học kỳ & hạn duyệt đề tài (giống trang duyệt GVHD) */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="@container flex items-center gap-2.5 flex-wrap">
+          <div className="contents">
             <Select
               aria-label="Chọn năm học"
-              containerClassName="w-[140px]"
+              containerClassName="w-auto"
               value={selectedSemester?.academicYear ?? ''}
               onChange={(e) => handleAcademicYearChange(e.target.value)}
               disabled={semestersLoading || academicYears.length === 0}
-              className="h-10 border-slate-200 text-sm font-semibold text-slate-800"
+              className="h-9 rounded-lg border-slate-300 bg-white pl-3 pr-8 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100 shadow-none"
             >
               {academicYears.length === 0 ? (
                 <option value="">Chưa có năm học</option>
@@ -124,7 +126,7 @@ export default function TopicProposalsPage() {
 
             <Select
               aria-label="Chọn học kỳ"
-              containerClassName="w-[140px]"
+              containerClassName="w-auto"
               value={selectedSemesterId}
               onChange={(e) => {
                 setSelectedSemesterId(e.target.value)
@@ -134,7 +136,7 @@ export default function TopicProposalsPage() {
                 semestersLoading ||
                 (termsOfYear.length === 0 && semesters.length === 0)
               }
-              className="h-10 border-slate-200 text-sm font-semibold text-slate-800"
+              className="h-9 rounded-lg border-slate-300 bg-white pl-3 pr-8 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100 shadow-none"
             >
               {(selectedSemester?.academicYear ? termsOfYear : semesters).map(
                 (sem) => (
@@ -144,11 +146,14 @@ export default function TopicProposalsPage() {
                 ),
               )}
             </Select>
+
+            {/* Tab chuyển giữa các màn hình cùng nhóm menu */}
+            <LecturerSectionTabs />
           </div>
 
           {/* Hạn duyệt đề tài lấy động từ BE (SV_CHINH_SUA_NOP_LAI_DE_CUONG) */}
           <div
-            className={`flex min-h-10 shrink-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-[12px] font-semibold ${
+            className={`ml-auto flex min-h-9 shrink-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5 text-[12px] font-semibold ${
               deadlineInfo.status === 'CLOSED'
                 ? 'border-red-200 bg-red-50 text-red-700'
                 : 'border-amber-200 bg-amber-50 text-amber-800'
@@ -158,14 +163,16 @@ export default function TopicProposalsPage() {
 
             {deadlineLoading ? (
               <Skeleton className="h-4 w-32 bg-amber-200/70" />
-            ) : !deadlineInfo.endDate || deadlineInfo.status === 'NOT_CONFIGURED' ? (
+            ) : deadlineInfo.status === 'NOT_CONFIGURED' ? (
               <span>Hạn duyệt đề tài: Chưa có</span>
             ) : (
               <>
                 <span>
                   Hạn duyệt đề tài:{' '}
                   <span className="font-bold">
-                    {formatDate(deadlineInfo.endDate, 'short')}
+                    {deadlineInfo.endDate
+                      ? formatDate(deadlineInfo.endDate, 'short')
+                      : 'Chưa có hạn cuối'}
                   </span>
                 </span>
                 <span
@@ -180,13 +187,14 @@ export default function TopicProposalsPage() {
         </div>
 
         {/* Hàng dưới: Tabs trạng thái và Ô tìm kiếm */}
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3.5">
-          <div className="inline-flex min-w-max shrink-0 items-center gap-1.5 overflow-x-auto rounded-xl border border-slate-200/80 bg-slate-100/90 p-1">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+          <div className="inline-flex min-w-max shrink-0 items-center gap-1.5 overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-100 p-1">
             {(
               [
                 { key: 'PENDING', label: 'Chưa duyệt', count: counts.pending },
                 { key: 'APPROVED', label: 'Đã duyệt', count: counts.approved },
                 { key: 'REJECTED', label: 'Đã từ chối', count: counts.rejected },
+                { key: 'UNSUBMITTED', label: 'Chưa gửi', count: counts.unsubmitted },
                 { key: '', label: 'Tất cả', count: counts.all },
               ] as const
             ).map((tab) => {
@@ -199,20 +207,20 @@ export default function TopicProposalsPage() {
                     setTabStatus(tab.key as TopicProposalTabStatus)
                     setCurrentPage(1)
                   }}
-                  className={`flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-[13px] transition-all ${
+                  className={`flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-4 py-1.5 text-[13px] transition-all ${
                     active
-                      ? 'bg-blue-600 font-bold text-white shadow-sm'
-                      : 'font-medium text-slate-700 hover:bg-white hover:text-blue-700'
+                      ? 'bg-white font-bold text-[#1565C0] shadow-xs ring-1 ring-blue-200/80'
+                      : 'bg-slate-200/85 font-medium text-slate-600 hover:bg-slate-300/75 hover:text-slate-900'
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] ${
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
                       active
-                        ? 'bg-white font-bold text-blue-700'
+                        ? 'bg-[#E3F2FD] text-[#1565C0]'
                         : tab.key === 'PENDING' && tab.count > 0
-                          ? 'bg-amber-100 font-semibold text-amber-800'
-                          : 'bg-slate-200/80 font-semibold text-slate-700'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-slate-300/80 text-slate-600'
                     }`}
                   >
                     {tab.count}
@@ -224,7 +232,7 @@ export default function TopicProposalsPage() {
 
           <div className="relative min-w-[200px] flex-1">
             <Search
-              size={18}
+              size={16}
               className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
             />
             <Input
@@ -236,13 +244,14 @@ export default function TopicProposalsPage() {
                 setCurrentPage(1)
               }}
               placeholder="Tìm theo tên SV, MSSV, tên đề tài..."
-              className="h-10 bg-slate-50 pl-10 pr-4 text-[13px] text-slate-700 placeholder:text-[13px] focus-visible:bg-white"
+              className="h-9 rounded-lg border-slate-300 bg-white pl-9 pr-3 text-[13px] text-slate-800 placeholder:text-[13px] shadow-none focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100"
             />
           </div>
         </div>
       </div>
 
       {/* 2. BẢNG DANH SÁCH */}
+      <div className="flex-1 min-h-0 flex flex-col bg-white border border-slate-200/90 rounded-xl shadow-xs overflow-hidden">
       <div
         ref={scrollContainerRef}
         className="flex-1 min-h-0 overflow-y-auto overflow-x-auto scrollbar-thin scrollbar-thumb-slate-200"
@@ -259,7 +268,9 @@ export default function TopicProposalsPage() {
               <Inbox size={28} />
             </div>
             <p className="text-[13px] font-semibold text-slate-700">
-              Không có yêu cầu tên đề tài nào
+              {tabStatus === '' || tabStatus === 'UNSUBMITTED'
+                ? 'Không có sinh viên nào'
+                : 'Không có yêu cầu tên đề tài nào'}
             </p>
             <p className="mt-1 text-[13px] text-slate-400">
               Thử thay đổi bộ lọc trạng thái hoặc từ khóa tìm kiếm.
@@ -267,20 +278,71 @@ export default function TopicProposalsPage() {
           </div>
         ) : (
           <table className="w-full min-w-[1150px] border-collapse text-left">
-            <thead className="sticky top-0 z-10 bg-slate-50">
-              <tr className="border-b border-slate-200 text-[11.5px] font-bold uppercase tracking-wider whitespace-nowrap text-slate-500">
+            <thead className="sticky top-0 z-10 bg-slate-100">
+              <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap text-slate-700">
                 <th className="w-16 px-5 py-4 text-center">STT</th>
                 <th className="w-[180px] px-5 py-4">Sinh viên</th>
                 <th className="w-[160px] px-5 py-4">Phân loại</th>
                 <th className="min-w-[280px] px-5 py-4">Tên đề tài</th>
                 <th className="w-[150px] py-4 pl-5 pr-2">Thời gian gửi</th>
-                <th className="w-[130px] py-4 pl-2 pr-5 text-center">Trạng thái</th>
-                <th className="w-[180px] px-5 py-4 text-center">Thao tác</th>
+                {tabStatus !== 'PENDING' && (
+                  <th className="w-[130px] py-4 pl-2 pr-5 text-center">Trạng thái</th>
+                )}
+                {tabStatus !== 'APPROVED' && tabStatus !== 'REJECTED' && (
+                  <th className="w-[180px] px-5 py-4 text-left">Thao tác</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {pageData.map((item: TopicTitleHistoryResponse, idx) => {
+              {pageData.map((row: TopicProposalRow, idx) => {
                 const globalIndex = (currentPage - 1) * 15 + idx + 1
+
+                // Sinh viên chưa gửi tên đề tài nào: chỉ hiển thị, không có lịch sử / thao tác
+                if (isNoRequestRow(row)) {
+                  return (
+                    <tr key={`no-request-${row.topicPublicId}`}>
+                      <td className="px-5 py-4 text-center text-[13px] font-semibold text-slate-400">
+                        {globalIndex}
+                      </td>
+                      <td className="px-5 py-4">
+                        <p className="text-[13.5px] font-bold text-slate-900">
+                          {row.studentName}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[12px] text-slate-500">
+                          {row.studentCode}
+                        </p>
+                      </td>
+                      <td className="px-5 py-4 text-[12px] text-slate-400">—</td>
+                      <td className="max-w-[400px] px-5 py-4">
+                        {row.currentTopicName ? (
+                          <p
+                            className="line-clamp-2 text-[13px] font-medium leading-6 text-slate-800"
+                            title={row.currentTopicName}
+                          >
+                            {row.currentTopicName}
+                          </p>
+                        ) : (
+                          <p className="text-[13px] italic text-slate-400">
+                            Chưa có tên đề tài
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-4 pl-5 pr-2 text-[12.5px] text-slate-400">—</td>
+                      {tabStatus !== 'PENDING' && (
+                        <td className="whitespace-nowrap py-4 pl-2 pr-5 text-center">
+                          <span className="rounded-full bg-slate-100 px-3 py-1.5 text-[11.5px] font-bold text-slate-600">
+                            Chưa gửi
+                          </span>
+                        </td>
+                      )}
+                      {tabStatus !== 'APPROVED' && tabStatus !== 'REJECTED' && (
+                        <td className="px-5 py-4 text-[12px] text-slate-400">—</td>
+                      )}
+                    </tr>
+                  )
+                }
+
+                const item: TopicTitleHistoryResponse = row
                 const isInitial = item.oldName === null
                 const isPending = item.status === 'PENDING'
                 const isApproved = item.status === 'APPROVED'
@@ -371,105 +433,94 @@ export default function TopicProposalsPage() {
                     </td>
 
                     {/* Trạng thái đơn */}
-                    <td className="whitespace-nowrap py-4 pl-2 pr-5 text-center">
-                      {isApproved && (
-                        <div className="inline-flex flex-col items-center gap-1">
-                          <span className="rounded-full bg-emerald-100 px-3 py-1.5 text-[11.5px] font-bold text-emerald-700">
-                            Đã duyệt
-                          </span>
-                        </div>
-                      )}
-                      {isRejected && (
-                        <div className="inline-flex flex-col items-center gap-1">
-                          <span className="rounded-full bg-red-100 px-3 py-1.5 text-[11.5px] font-bold text-red-700">
-                            Đã từ chối
-                          </span>
-                        </div>
-                      )}
-                      {isPending && (
-                        <span className="rounded-full bg-amber-100 px-3 py-1.5 text-[11.5px] font-bold text-amber-700">
-                          Chờ duyệt
-                        </span>
-                      )}
-                    </td>
-
-                    {/* Thao tác — chặn click lan lên dòng để không mở lịch sử */}
-                    <td
-                      className="whitespace-nowrap px-5 py-4"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="flex items-center justify-center gap-2">
-                        {isPending &&
-                          (!isMainSupervisor ? (
-                            <span
-                              className="rounded-md border border-slate-200 bg-slate-100 px-2.5 py-1 text-[11.5px] font-semibold text-slate-500"
-                              title="Bạn là GVHD đồng hướng dẫn, chỉ có quyền xem."
-                            >
-                              Đồng hướng dẫn (Chỉ xem)
+                    {tabStatus !== 'PENDING' && (
+                      <td className="whitespace-nowrap py-4 pl-2 pr-5 text-center">
+                        {isApproved && (
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <span className="rounded-full bg-emerald-100 px-3 py-1.5 text-[11.5px] font-bold text-emerald-700">
+                              Đã duyệt
                             </span>
-                          ) : canAction ? (
-                            <>
-                              <Button
-                                type="button"
-                                variant="success"
-                                size="sm"
-                                className="text-[12px] font-bold"
-                                onClick={() => setApproveTarget(item)}
-                              >
-                                Duyệt
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="border-red-200 text-[12px] font-bold text-red-600 hover:bg-red-50 hover:text-red-700"
-                                onClick={() => setRejectTarget(item)}
-                              >
-                                Từ chối
-                              </Button>
-                            </>
-                          ) : (
-                            <div
-                              className="flex items-center gap-2"
-                              title={disabledTooltip}
-                            >
-                              <Button
-                                type="button"
-                                variant="success"
-                                size="sm"
-                                className="text-[12px] font-bold"
-                                disabled
-                              >
-                                Duyệt
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="border-red-200 text-[12px] font-bold text-red-600"
-                                disabled
-                              >
-                                Từ chối
-                              </Button>
-                            </div>
-                          ))}
-
-                        {/* Đơn đã xử lý: icon con mắt để xem lịch sử */}
-                        {(isApproved || isRejected) && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-slate-500 hover:text-blue-600"
-                            aria-label={`Xem lịch sử đề tài của ${item.studentName}`}
-                            title="Xem lịch sử"
-                            onClick={() => setHistoryTarget(item)}
-                          >
-                            <Eye className="h-4 w-4" />
-                          </Button>
+                          </div>
                         )}
-                      </div>
-                    </td>
+                        {isRejected && (
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <span className="rounded-full bg-red-100 px-3 py-1.5 text-[11.5px] font-bold text-red-700">
+                              Đã từ chối
+                            </span>
+                          </div>
+                        )}
+                        {isPending && (
+                          <span className="rounded-full bg-amber-100 px-3 py-1.5 text-[11.5px] font-bold text-amber-700">
+                            Chờ duyệt
+                          </span>
+                        )}
+                      </td>
+                    )}
+
+                    {/* Thao tác — ẩn ở tab Đã duyệt / Đã từ chối */}
+                    {tabStatus !== 'APPROVED' && tabStatus !== 'REJECTED' && (
+                      <td
+                        className="whitespace-nowrap px-5 py-4"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center justify-start gap-2">
+                          {isPending &&
+                            (!isMainSupervisor ? (
+                              <span
+                                className="rounded-md border border-slate-200 bg-slate-100 px-2.5 py-1 text-[11.5px] font-semibold text-slate-500"
+                                title="Bạn là GVHD đồng hướng dẫn, chỉ có quyền xem."
+                              >
+                                Đồng hướng dẫn (Chỉ xem)
+                              </span>
+                            ) : canAction ? (
+                              <>
+                                <Button
+                                  type="button"
+                                  variant="success"
+                                  size="sm"
+                                  className="text-[12px] font-bold"
+                                  onClick={() => setApproveTarget(item)}
+                                >
+                                  Duyệt
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="border-red-200 text-[12px] font-bold text-red-600 hover:bg-red-50 hover:text-red-700"
+                                  onClick={() => setRejectTarget(item)}
+                                >
+                                  Từ chối
+                                </Button>
+                              </>
+                            ) : (
+                              <div
+                                className="flex items-center gap-2"
+                                title={disabledTooltip}
+                              >
+                                <Button
+                                  type="button"
+                                  variant="success"
+                                  size="sm"
+                                  className="text-[12px] font-bold"
+                                  disabled
+                                >
+                                  Duyệt
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="border-red-200 text-[12px] font-bold text-red-600"
+                                  disabled
+                                >
+                                  Từ chối
+                                </Button>
+                              </div>
+                            ))}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 )
               })}
@@ -523,6 +574,7 @@ export default function TopicProposalsPage() {
           </div>
         </div>
       )}
+      </div>
 
       {/* Modals Popup */}
       <ApproveTopicModal

@@ -1,22 +1,21 @@
-import React, { useEffect, useState } from 'react'
-import {
-  STEPPER_STAGES,
-  getTimelineStageIndex,
-  useStudentSemester,
-} from '@/shared/contexts'
+import React from 'react'
+import { useStudentTimeline } from '@/features/progress_timeline'
+
+/** Tên giai đoạn dùng khi chưa tải xong (hoặc lỗi) dữ liệu lộ trình từ BE. */
+const FALLBACK_TITLES = [
+  'Đăng ký giảng viên hướng dẫn',
+  'Làm đề cương',
+  'Làm đồ án',
+  'Phản biện',
+  'Bảo vệ đồ án',
+] as const
 
 export const StudentProgressStepper: React.FC = () => {
-  const { term } = useStudentSemester()
-  const [nowMs, setNowMs] = useState<number>(() => Date.now())
+  const { data } = useStudentTimeline()
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now())
-    }, 60_000)
-    return () => window.clearInterval(timer)
-  }, [])
-
-  const currentStageIndex = getTimelineStageIndex(term, nowMs)
+  const titles = data?.stages.length ? data.stages.map((stage) => stage.title) : FALLBACK_TITLES
+  // Chưa có dữ liệu thì không tô giai đoạn nào
+  const currentStageIndex = data ? data.currentStageIndex : -1
 
   return (
     <div
@@ -25,7 +24,7 @@ export const StudentProgressStepper: React.FC = () => {
     >
       <div className="w-full overflow-x-auto">
         <div className="flex items-center min-w-[560px] gap-4 sm:gap-6 px-1 pointer-events-none select-none">
-          {STEPPER_STAGES.map((stage, index) => {
+          {titles.map((title, index) => {
             const isDone = index < currentStageIndex
             const isActive = index === currentStageIndex
 
@@ -38,12 +37,12 @@ export const StudentProgressStepper: React.FC = () => {
             const barCls = isDone || isActive ? 'bg-[#1565C0]' : 'bg-slate-300/90'
 
             return (
-              <div key={stage.title} className="flex-1 text-center min-w-0 cursor-default">
+              <div key={title} className="flex-1 text-center min-w-0 cursor-default">
                 <div className="block">
                   <span
                     className={`block text-[12px] sm:text-[12.5px] ${textCls} truncate leading-tight`}
                   >
-                    {stage.title}
+                    {title}
                   </span>
                   <span className={`block h-[2.5px] w-full rounded-full ${barCls} mt-1.5`} />
                 </div>
@@ -57,4 +56,3 @@ export const StudentProgressStepper: React.FC = () => {
 }
 
 export default StudentProgressStepper
-

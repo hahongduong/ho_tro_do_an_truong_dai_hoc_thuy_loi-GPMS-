@@ -1,7 +1,9 @@
 package com.example.tlu_gpms_system.features.defense.controller;
 
+import com.example.tlu_gpms_system.features.defense.dto.request.DefenseSessionAutoRequest;
 import com.example.tlu_gpms_system.common.dto.APIResponse;
 import com.example.tlu_gpms_system.features.defense.dto.request.DefenseSessionRequest;
+import com.example.tlu_gpms_system.features.defense.dto.request.DefenseSessionUpdateRequest;
 import com.example.tlu_gpms_system.features.defense.dto.request.ScheduleDefenseSlotRequest;
 import com.example.tlu_gpms_system.features.defense.dto.response.CouncilDefenseScheduleResponse;
 import com.example.tlu_gpms_system.features.defense.service.DefenseScheduleService;
@@ -69,6 +71,35 @@ public class DefenseScheduleController {
         return APIResponse.<Void>builder()
                 .code(1000)
                 .message("Tạo ca bảo vệ thành công")
+                .build();
+    }
+
+    /**
+     * Tạo nhiều ca bảo vệ và xếp sinh viên vào từng ca trong 1 lần.
+     */
+    @PostMapping("/defense-council/{councilPublicId}/defense-session/auto")
+    public APIResponse<Void> createDefenseSessionsWithStudents(
+            @PathVariable UUID councilPublicId,
+            @Valid @RequestBody DefenseSessionAutoRequest request) {
+        int count = defenseScheduleService.createDefenseSessionsWithStudents(councilPublicId, request);
+        return APIResponse.<Void>builder()
+                .code(1000)
+                .message(String.format("Đã tạo %d ca bảo vệ và xếp %d sinh viên", request.getSessions().size(), count))
+                .build();
+    }
+
+    /**
+     * Sửa tên, ngày giờ ca bảo vệ; giờ bảo vệ của sinh viên trong ca đổi theo.
+     */
+    @PutMapping("/defense-council/{councilPublicId}/defense-session/{sessionPublicId}")
+    public APIResponse<Void> updateDefenseSession(
+            @PathVariable UUID councilPublicId,
+            @PathVariable UUID sessionPublicId,
+            @Valid @RequestBody DefenseSessionUpdateRequest request) {
+        defenseScheduleService.updateDefenseSession(councilPublicId, sessionPublicId, request);
+        return APIResponse.<Void>builder()
+                .code(1000)
+                .message("Cập nhật ca bảo vệ thành công")
                 .build();
     }
 

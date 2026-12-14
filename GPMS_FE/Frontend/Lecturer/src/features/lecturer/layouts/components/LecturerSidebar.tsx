@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import {
+  BookOpen,
   ChevronRight,
   PanelLeftClose,
   PanelLeftOpen,
@@ -20,8 +21,6 @@ interface LecturerSidebarProps {
 
 function getInitialOpenSubmenus(pathname: string): Record<string, boolean> {
   const initial: Record<string, boolean> = {
-    '/lecturer/topic-assignment': true,
-    '/lecturer/thesis-execution': true,
     '/lecturer/defense-group': true,
   }
   for (const item of lecturerNavItems) {
@@ -171,7 +170,7 @@ export const LecturerSidebar: React.FC<LecturerSidebarProps> = ({
             const isAccordionOpen = Boolean(openSubmenus[item.to])
             const parentBadgeCount = getBadgeCount(item.badgeKey)
 
-            // 1. Mục Accordion đa cấp (Giao đề tài, Làm đồ án)
+            // 1. Mục Accordion đa cấp (Bảo vệ đồ án)
             if (hasChildren) {
               return (
                 <div
@@ -262,7 +261,7 @@ export const LecturerSidebar: React.FC<LecturerSidebarProps> = ({
               )
             }
 
-            // 2. Mục đơn (Tổng quan, Bảo vệ đồ án, Tài liệu mẫu)
+            // 2. Mục đơn (Hướng dẫn, Review — trang có tab; Tài liệu mẫu, Thống kê giờ)
             return (
               <NavLink
                 key={item.to}
@@ -291,11 +290,41 @@ export const LecturerSidebar: React.FC<LecturerSidebarProps> = ({
                         {item.label}
                       </span>
                     )}
+
+                    {collapsed && parentBadgeCount > 0 && (
+                      <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-[#1565C0]" />
+                    )}
+                    {!collapsed && parentBadgeCount > 0 && (
+                      <span className="sb-hide px-2 py-0.5 text-[10.5px] font-bold rounded-full bg-rose-500 text-white leading-none shrink-0 shadow-xs">
+                        {parentBadgeCount}
+                      </span>
+                    )}
                   </>
                 )}
               </NavLink>
             )
           })}
+
+          {/* Hướng dẫn sử dụng: tải tài liệu hướng dẫn dành cho giảng viên */}
+          <a
+            href="/HuongDanSuDungHeThong_GiangVien.docx"
+            download="HuongDanSuDungHeThong_GiangVien.docx"
+            onClick={() => onMobileClose?.()}
+            title={collapsed ? 'Hướng dẫn sử dụng' : undefined}
+            className={`nav-item relative w-full flex items-center gap-3 h-10 px-3 rounded-lg text-[13px] font-medium transition select-none text-blue-100 hover:bg-white/10 hover:text-white ${collapsed
+              ? 'w-11 h-11 mx-auto justify-center p-0'
+              : ''
+              }`}
+          >
+            <span className="w-[18px] h-[18px] flex items-center justify-center shrink-0 text-white">
+              <BookOpen size={18} />
+            </span>
+            {!collapsed && (
+              <span className="sb-hide flex-1 text-left truncate text-[13px] leading-5">
+                Hướng dẫn sử dụng
+              </span>
+            )}
+          </a>
         </nav>
 
         {/* ========================================================

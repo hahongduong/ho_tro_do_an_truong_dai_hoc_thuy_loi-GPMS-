@@ -4,6 +4,9 @@ import com.example.tlu_gpms_system.configuration.exception.AppException;
 import com.example.tlu_gpms_system.configuration.exception.ErrorCode;
 import com.example.tlu_gpms_system.features.account.entity.Account;
 import com.example.tlu_gpms_system.features.account.service.AuthenticationService;
+import com.example.tlu_gpms_system.features.defense.enums.DefenseScoreResult;
+import com.example.tlu_gpms_system.features.defense.service.DefenseEvaluationService;
+import com.example.tlu_gpms_system.features.score_config.constant.ScoreConstants;
 import com.example.tlu_gpms_system.features.grade_capstone.dto.response.StudentScoreResponse;
 import com.example.tlu_gpms_system.features.grade_capstone.entity.ThesisScore;
 import com.example.tlu_gpms_system.features.grade_capstone.repository.ThesisScoreRepository;
@@ -27,6 +30,7 @@ public class StudentScoreServiceImpl implements StudentScoreService {
     private final ThesisTopicService thesisTopicService;
     private final SemesterService semesterService;
     private final AuthenticationService authenticationService;
+    private final DefenseEvaluationService defenseEvaluationService;
 
     // ===== S1 - Sinh viên xem điểm đồ án =====
 
@@ -50,14 +54,25 @@ public class StudentScoreServiceImpl implements StudentScoreService {
                 .semesterName(semester.getName())
                 .topicPublicId(topic.getPublicId())
                 .topicName(topic.getName())
+                .topicStatus(topic.getStatus())
+                .disqualificationReason(topic.getDisqualificationReason())
                 .build();
         if (score != null) {
             // Chỉ trả 3 điểm nhóm, không trả điểm tiêu chí / từng phiếu
             response.setAdvisorScore(score.getAdvisorScore());
             response.setExaminerScore(score.getExaminerScore());
             response.setExaminerPassed(score.getExaminerPassed());
-            response.setCouncilScore(score.getCouncilScore());
-            response.setFinalScore(score.getFinalScore());
+            // Điểm Hội đồng / Tổng kết chỉ công bố sau khi Chủ tịch / Thư ký Hoàn tất bảo vệ
+            if (defenseEvaluationService.isDefenseCompleted(topic.getId())) {
+                response.setCouncilScore(score.getCouncilScore());
+                response.setFinalScore(score.getFinalScore());
+                // Cùng quy tắc DefenseScoreCalculator: Đạt khi điểm Hội đồng và điểm Tổng kết đều >= PASS_SCORE
+                if (score.getFinalScore() != null) {
+                    response.setDefenseResult(ScoreConstants.isPassed(score.getCouncilScore())
+                            && ScoreConstants.isPassed(score.getFinalScore())
+                            ? DefenseScoreResult.PASSED : DefenseScoreResult.FAILED);
+                }
+            }
         }
         return response;
     }

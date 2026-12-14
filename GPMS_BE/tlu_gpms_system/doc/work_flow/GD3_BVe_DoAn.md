@@ -112,7 +112,10 @@
      * Lưu 2 bản ghi `ExaminerAssignment` (`examinerOrder = 1`, `examinerOrder = 2`).
      * Gửi thông báo cho 2 GVPB được phân công và sinh viên.
 
-#### Pha 2: Giảng viên phản biện tạo chi tiết Lịch phản biện cho sinh viên (`scheduleExaminerReview`)
+#### Pha 2: Giảng viên phản biện tạo chi tiết Lịch phản biện cho sinh viên (`scheduleExaminerReviewBatch`)
+> Cập nhật 30/11/2026: đã bỏ API xếp lịch riêng từng sinh viên (`PUT /examiner-assignment/{id}/schedule`). GVPB chỉ xếp
+> lịch chung cho 1 hoặc nhiều sinh viên mình phản biện trong 1 Hội đồng: `PUT /defense-council/{councilPublicId}/examiner-schedule`
+> (input như dưới, thay `examinerAssignmentId` bằng danh sách `examinerAssignmentPublicIds`; 1 sinh viên lỗi thì không lưu ai).
 * **Actor:** Giảng viên phản biện (GVPB) được phân công.
 * **Input:** `examinerAssignmentId`, `reviewDate` (ngày phản biện), `reviewStartTime` (giờ bắt đầu), `reviewEndTime` (giờ kết thúc), `reviewLocation` (phòng / địa điểm phản biện), `note` (ghi chú / dặn dò cho sinh viên).
 * **Đặc tả nghiệp vụ:**

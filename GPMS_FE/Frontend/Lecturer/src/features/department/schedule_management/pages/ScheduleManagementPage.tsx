@@ -105,6 +105,11 @@ export const ScheduleManagementPage: React.FC = () => {
     handleDateChange,
     handleResetRow,
     handleOpenConfirm,
+    handleNewEndChange,
+    requiredEnds,
+    canSaveConfirm,
+    gradingReopenUntil,
+    affectedLines,
     handleExecuteSave,
   } = useScheduleManagement(selectedSemesterId, {
     startDate: activeSemester?.startDate ?? null,
@@ -114,71 +119,63 @@ export const ScheduleManagementPage: React.FC = () => {
   return (
     <div className="space-y-3">
       {/* 1. THANH BỘ LỌC NĂM HỌC, HỌC KỲ & CHUYÊN NGÀNH */}
-      <div className="bg-white border border-slate-200/80 rounded-xl p-3.5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           {/* Dropdown Năm học */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Năm học:</span>
-            <Select
-              value={activeSemester?.academicYear ?? ''}
-              onChange={(e) => changeAcademicYear(e.target.value)}
-              disabled={academicYears.length === 0}
-              aria-label="Năm học"
-              title={
-                activeSemester
-                  ? `${activeSemester.status || ''} · ${activeSemester.startDate || ''} – ${activeSemester.endDate || ''}`
-                  : undefined
-              }
-              className={SCOPE_SELECT_CLASS}
-              containerClassName="w-auto"
-            >
-              {academicYears.length === 0 && (
-                <option value="">
-                  {semestersLoading ? 'Đang tải...' : 'Chưa có năm học'}
-                </option>
-              )}
-              {academicYears.map((year) => (
-                <option key={year} value={year}>
-                  {formatAcademicYear(year)}
-                </option>
-              ))}
-            </Select>
-          </div>
+          <Select
+            value={activeSemester?.academicYear ?? ''}
+            onChange={(e) => changeAcademicYear(e.target.value)}
+            disabled={academicYears.length === 0}
+            aria-label="Năm học"
+            title={
+              activeSemester
+                ? `${activeSemester.status || ''} · ${activeSemester.startDate || ''} – ${activeSemester.endDate || ''}`
+                : undefined
+            }
+            className={SCOPE_SELECT_CLASS}
+            containerClassName="w-auto"
+          >
+            {academicYears.length === 0 && (
+              <option value="">
+                {semestersLoading ? 'Đang tải...' : 'Chưa có năm học'}
+              </option>
+            )}
+            {academicYears.map((year) => (
+              <option key={year} value={year}>
+                {formatAcademicYear(year)}
+              </option>
+            ))}
+          </Select>
 
           {/* Dropdown Học kỳ */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Học kỳ:</span>
-            <Select
-              value={selectedSemesterId}
-              onChange={(e) => changeSemester(e.target.value)}
-              disabled={termsOfYear.length === 0}
-              aria-label="Học kỳ"
-              className={SCOPE_SELECT_CLASS}
-              containerClassName="w-auto"
-            >
-              {termsOfYear.length === 0 && (
-                <option value="">
-                  {semestersLoading ? 'Đang tải...' : 'Chưa có học kỳ'}
-                </option>
-              )}
-              {termsOfYear.map((s) => (
-                <option key={s.publicId} value={s.publicId}>
-                  {s.term || s.name}
-                </option>
-              ))}
-            </Select>
-          </div>
+          <Select
+            value={selectedSemesterId}
+            onChange={(e) => changeSemester(e.target.value)}
+            disabled={termsOfYear.length === 0}
+            aria-label="Học kỳ"
+            className={SCOPE_SELECT_CLASS}
+            containerClassName="w-auto"
+          >
+            {termsOfYear.length === 0 && (
+              <option value="">
+                {semestersLoading ? 'Đang tải...' : 'Chưa có học kỳ'}
+              </option>
+            )}
+            {termsOfYear.map((s) => (
+              <option key={s.publicId} value={s.publicId}>
+                {s.term || s.name}
+              </option>
+            ))}
+          </Select>
 
           {/* Hiển thị Ngành của Trưởng bộ môn (không cho chọn ngành khác) */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 text-[13px]">
             <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Ngành:</span>
-            <div className="h-9 px-3 rounded-lg border border-slate-200 bg-slate-50 text-[13px] font-semibold text-slate-700 flex items-center gap-2 shadow-2xs">
-              <span className="text-slate-900 font-bold">{majorDisplayName}</span>
-              {/* Mọi mốc deadline áp dụng chung cả khoa, kể cả giai đoạn Đánh giá */}
-              <span className="text-[11px] font-normal text-slate-400 italic">
-                (Áp dụng toàn khoa)
-              </span>
-            </div>
+            <span className="text-slate-900 font-bold">{majorDisplayName}</span>
+            {/* Mọi mốc deadline áp dụng chung cả khoa, kể cả giai đoạn Đánh giá */}
+            <span className="text-[11px] font-normal text-slate-400 italic">
+              (Áp dụng toàn khoa)
+            </span>
           </div>
         </div>
 
@@ -198,17 +195,17 @@ export const ScheduleManagementPage: React.FC = () => {
       {/* 2. CỤM CỐ ĐỊNH PHÍA TRÊN: TAB GIAI ĐOẠN ĐỒ ÁN (ĐẨY SÁT BẢNG) */}
       <div className="w-full">
         <div
-          className="h-10 bg-[#E2E8F0] p-1 rounded-xl flex items-center gap-1 text-[13px] font-semibold w-full shadow-2xs border border-slate-300/70"
+          className="h-10 bg-slate-100 p-1 rounded-xl flex items-stretch gap-1.5 text-[13px] font-semibold w-full border border-slate-200/90"
           id="phaseTabs"
         >
           {/* Tab 1: Giao nhận đồ án */}
           <button
             type="button"
             onClick={() => setCurrentPhase('assignment')}
-            className={`phase-tab flex-1 h-[32px] px-4 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap ${
+            className={`phase-tab flex-1 px-4 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap ${
               currentPhase === 'assignment'
-                ? 'bg-white text-[#1565C0] font-bold shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 font-medium'
+                ? 'bg-white text-[#1565C0] font-bold shadow-xs ring-1 ring-blue-200/80'
+                : 'bg-slate-200/85 text-slate-600 hover:bg-slate-300/75 hover:text-slate-900 font-medium'
             }`}
           >
             <span>Giao nhận đồ án</span>
@@ -216,7 +213,7 @@ export const ScheduleManagementPage: React.FC = () => {
               className={`phase-badge px-2 py-0.5 rounded-full text-[11px] font-bold ${
                 currentPhase === 'assignment'
                   ? 'bg-[#E3F2FD] text-[#1565C0]'
-                  : 'text-slate-500'
+                  : 'bg-slate-300/80 text-slate-600'
               }`}
             >
               {phaseCounts.assignment}
@@ -227,10 +224,10 @@ export const ScheduleManagementPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setCurrentPhase('execution')}
-            className={`phase-tab flex-1 h-[32px] px-4 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap ${
+            className={`phase-tab flex-1 px-4 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap ${
               currentPhase === 'execution'
-                ? 'bg-white text-[#1565C0] font-bold shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 font-medium'
+                ? 'bg-white text-[#1565C0] font-bold shadow-xs ring-1 ring-blue-200/80'
+                : 'bg-slate-200/85 text-slate-600 hover:bg-slate-300/75 hover:text-slate-900 font-medium'
             }`}
           >
             <span>Thực hiện đồ án</span>
@@ -238,7 +235,7 @@ export const ScheduleManagementPage: React.FC = () => {
               className={`phase-badge px-2 py-0.5 rounded-full text-[11px] font-bold ${
                 currentPhase === 'execution'
                   ? 'bg-[#E3F2FD] text-[#1565C0]'
-                  : 'text-slate-500'
+                  : 'bg-slate-300/80 text-slate-600'
               }`}
             >
               {phaseCounts.execution}
@@ -249,10 +246,10 @@ export const ScheduleManagementPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setCurrentPhase('evaluation')}
-            className={`phase-tab flex-1 h-[32px] px-4 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap ${
+            className={`phase-tab flex-1 px-4 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap ${
               currentPhase === 'evaluation'
-                ? 'bg-white text-[#1565C0] font-bold shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 font-medium'
+                ? 'bg-white text-[#1565C0] font-bold shadow-xs ring-1 ring-blue-200/80'
+                : 'bg-slate-200/85 text-slate-600 hover:bg-slate-300/75 hover:text-slate-900 font-medium'
             }`}
           >
             <span>Đánh giá đồ án</span>
@@ -260,7 +257,7 @@ export const ScheduleManagementPage: React.FC = () => {
               className={`phase-badge px-2 py-0.5 rounded-full text-[11px] font-bold ${
                 currentPhase === 'evaluation'
                   ? 'bg-[#E3F2FD] text-[#1565C0]'
-                  : 'text-slate-500'
+                  : 'bg-slate-300/80 text-slate-600'
               }`}
             >
               {phaseCounts.evaluation}
@@ -292,6 +289,11 @@ export const ScheduleManagementPage: React.FC = () => {
         startDateDisplay={pendingConfirm?.startDisplay || ''}
         endDateDisplay={pendingConfirm?.endDisplay || ''}
         isSaving={saving}
+        affected={affectedLines}
+        requiredEnds={requiredEnds}
+        onNewEndChange={handleNewEndChange}
+        gradingReopenUntil={gradingReopenUntil}
+        canConfirm={canSaveConfirm}
       />
     </div>
   );

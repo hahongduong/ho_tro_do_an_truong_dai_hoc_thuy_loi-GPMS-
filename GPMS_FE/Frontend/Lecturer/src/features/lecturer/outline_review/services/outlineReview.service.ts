@@ -23,7 +23,7 @@ const OUTLINE_DEADLINE_CODE = 'SV_CHINH_SUA_NOP_LAI_DE_CUONG'
 export function computeOutlineDeadlineStatus(
   deadline?: DeadlineMilestone | null,
 ): OutlineDeadlineInfo {
-  if (!deadline || !deadline.startDate || !deadline.endDate) {
+  if (!deadline || !deadline.startDate) {
     return {
       status: 'NOT_CONFIGURED',
       label: 'Chưa có',
@@ -36,16 +36,18 @@ export function computeOutlineDeadlineStatus(
 
   const now = new Date()
   const start = new Date(deadline.startDate)
-  const end = new Date(deadline.endDate)
+  // Chưa đặt giờ kết thúc: mở từ giờ bắt đầu, chưa có hạn cuối
+  const end = deadline.endDate ? new Date(deadline.endDate) : null
+  const endText = deadline.endDate ? formatDate(deadline.endDate, 'full') : 'chưa có hạn cuối'
 
-  if (deadline.status === 'COMPLETED' || now > end) {
+  if (deadline.status === 'COMPLETED' || (end && now > end)) {
     return {
       status: 'CLOSED',
-      label: `Đã hết hạn (${formatDate(deadline.endDate, 'full')})`,
+      label: `Đã hết hạn (${endText})`,
       canReview: false,
       canWriteFeedback: false,
       startDate: deadline.startDate,
-      endDate: deadline.endDate,
+      endDate: deadline.endDate ?? null,
       rawStatus: deadline.status,
     }
   }
@@ -57,7 +59,7 @@ export function computeOutlineDeadlineStatus(
       canReview: false,
       canWriteFeedback: false,
       startDate: deadline.startDate,
-      endDate: deadline.endDate,
+      endDate: deadline.endDate ?? null,
       rawStatus: deadline.status,
     }
   }
@@ -65,22 +67,22 @@ export function computeOutlineDeadlineStatus(
   if (deadline.status === 'EXTENDED') {
     return {
       status: 'EXTENDED',
-      label: `Đã hết hạn nộp — Đang gia hạn chấm đến ${formatDate(deadline.endDate, 'full')}`,
+      label: `Đã hết hạn nộp — Đang gia hạn chấm đến ${endText}`,
       canReview: true,
       canWriteFeedback: true,
       startDate: deadline.startDate,
-      endDate: deadline.endDate,
+      endDate: deadline.endDate ?? null,
       rawStatus: deadline.status,
     }
   }
 
   return {
     status: 'OPEN',
-    label: `Hạn review: Từ ${formatDate(deadline.startDate, 'full')} đến ${formatDate(deadline.endDate, 'full')}`,
+    label: `Hạn review: Từ ${formatDate(deadline.startDate, 'full')} đến ${endText}`,
     canReview: true,
     canWriteFeedback: true,
     startDate: deadline.startDate,
-    endDate: deadline.endDate,
+    endDate: deadline.endDate ?? null,
     rawStatus: deadline.status,
   }
 }
@@ -214,16 +216,18 @@ export const outlineReviewService = {
 /** Tải file đề cương về máy (Blob / forced attachment download) */
 export async function downloadOutlineFile(
   fileUrl: string,
-  fallbackFilename: string,
+  filename?: string,
 ): Promise<void> {
   if (!isSafeOutlineFileUrl(fileUrl)) return
+  const resolvedFilename =
+    filename?.trim() || getFileNameFromUrl(fileUrl, 'De_cuong')
   try {
     const res = await fetch(fileUrl)
     if (!res.ok) throw new Error('Download failed')
     const blob = await res.blob()
     saveBlob({
       blob,
-      filename: getFileNameFromUrl(fileUrl, fallbackFilename),
+      filename: resolvedFilename,
     })
   } catch {
     // Nếu fetch trực tiếp bị CORS chặn -> thử tạo link với fl_attachment nếu là Cloudinary
@@ -233,7 +237,7 @@ export async function downloadOutlineFile(
     }
     const link = document.createElement('a')
     link.href = downloadUrl
-    link.download = getFileNameFromUrl(fileUrl, fallbackFilename)
+    link.download = resolvedFilename
     link.target = '_blank'
     link.rel = 'noopener noreferrer'
     document.body.appendChild(link)

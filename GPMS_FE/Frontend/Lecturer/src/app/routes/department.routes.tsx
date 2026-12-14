@@ -1,6 +1,9 @@
 import { lazy } from 'react'
 import { Navigate, type RouteObject } from 'react-router-dom'
+import { ProtectedRoute } from '@/features/auth'
 import { DepartmentLayout } from '@/features/department'
+import { DEPARTMENT_LECTURER_BASE_PATH } from '@/features/lecturer'
+import { createLecturerFeatureRoutes } from './lecturer.routes'
 import { withSuspense } from './withSuspense'
 
 const StudentManagementPage = lazy(
@@ -27,6 +30,9 @@ const DefenseCouncilPage = lazy(
 const GradingConfigPage = lazy(
   () => import('@/features/department/score_management/pages/GradingConfigPage'),
 )
+const WorkloadStatisticPage = lazy(
+  () => import('@/features/department/workload_statistic/pages/WorkloadStatisticPage'),
+)
 const DepartmentProfilePage = lazy(
   () => import('@/features/department/profile_management/pages/DepartmentProfilePage'),
 )
@@ -36,17 +42,9 @@ export const departmentRoutes: RouteObject = {
   element: <DepartmentLayout />,
   children: [
     {
+      // Trưởng bộ môn không có Dashboard → /department chuyển sang trang đầu tiên của menu
       index: true,
-      element: (
-        <div className="p-6 bg-white rounded-2xl border border-slate-200/80 shadow-xs">
-          <h2 className="text-lg font-bold text-slate-800">
-            Khu vực nội dung (Content Area)
-          </h2>
-          <p className="text-slate-500 text-xs mt-1">
-            Đang hiển thị thử nghiệm khung <strong>Header</strong> và <strong>Sidebar</strong> của vai trò Trưởng Bộ Môn.
-          </p>
-        </div>
-      ),
+      element: <Navigate to="/department/student-management" replace />,
     },
     { path: 'student-management', element: withSuspense(<StudentManagementPage />) },
     // 3 Trang quản lý giáo viên:
@@ -61,12 +59,21 @@ export const departmentRoutes: RouteObject = {
     { path: 'schedule', element: withSuspense(<ScheduleManagementPage />) },
     // Quản lý Hội đồng bảo vệ
     { path: 'councils', element: withSuspense(<DefenseCouncilPage />) },
+    // Thống kê giờ giáo viên (cả khoa / theo ngành sinh viên)
+    { path: 'workload-statistic', element: withSuspense(<WorkloadStatisticPage />) },
     // Tài liệu & Biểu mẫu (giao diện demo, chưa nối API)
     { path: 'documents-management', element: withSuspense(<TemplateManagementPage />) },
     // Cấu hình điểm / Kho rubric (giao diện demo, chưa nối API)
     { path: 'grading-config', element: withSuspense(<GradingConfigPage />) },
     // Thông tin cá nhân (mở từ menu tài khoản trên header)
     { path: 'profile', element: withSuspense(<DepartmentProfilePage />) },
+    // Chức năng giảng viên dùng ngay trong màn TBM (TBM cũng là giảng viên).
+    // Chỉ trưởng bộ môn được vào; ADMIN vào /department không có các mục này.
+    {
+      path: 'lecturer',
+      element: <ProtectedRoute allowedRoles={['HEAD_OF_MAJOR']} />,
+      children: createLecturerFeatureRoutes(DEPARTMENT_LECTURER_BASE_PATH),
+    },
   ],
 }
 

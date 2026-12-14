@@ -1,73 +1,103 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useLecturerBasePath } from '@/features/lecturer/layouts';
 import {
   Layers,
   Crown,
   FileSignature,
   Users,
 } from 'lucide-react';
-import { useLecturerCurrentSemester } from '@/features/lecturer/supervisor_registration';
+import { DefenseSemesterFilter } from '../components/DefenseSemesterFilter';
 import { useMyCouncils } from '../hooks/useExaminerReview';
+import { useDefenseSemesterFilter } from '../hooks/useDefenseSemesterFilter';
 import type { CouncilMemberRole } from '../types';
+import { ProgressStatusBadge } from '../components/ProgressStatusBadge';
+import { useNow } from '../hooks/useNow';
+import {
+  councilProgress,
+  PROGRESS_ORDER,
+  type ProgressGroup,
+} from '../utils/progressStatus';
+
+type StatusFilter = 'all' | ProgressGroup;
+
+const STATUS_TABS: { value: StatusFilter; label: string }[] = [
+  { value: 'all', label: 'Tất cả trạng thái' },
+  { value: 'ongoing', label: 'Đang diễn ra' },
+  { value: 'upcoming', label: 'Chưa bắt đầu' },
+  { value: 'completed', label: 'Đã hoàn thành' },
+];
 
 interface CouncilItem {
   id: string;
   code: string;
   subTitle: string;
-  date: string;
-  timeRange: string;
+  schedule: string;
   room: string;
   role: 'Chủ tịch' | 'Thư ký' | 'Ủy viên';
   roleKey: CouncilMemberRole;
   studentCount: number;
-  statusLabel: string;
-  isPublished: boolean;
+  progress: ProgressGroup;
+  sortKey: string;
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  DRAFT: 'Bản nháp',
-  PUBLISHED: 'Đã công bố',
-  COMPLETED: 'Đã kết thúc',
-  CANCELLED: 'Đã hủy',
-};
-
-function formatDate(iso: string | null): string {
-  if (!iso) return 'Chưa xếp ngày';
+function formatDate(iso: string): string {
   return iso.split('T')[0].split('-').reverse().join('/');
 }
 
-function formatTimeRange(start: string | null, end: string | null): string {
-  if (!start || !end) return 'Chưa xếp giờ';
-  return `${start.slice(11, 16)} - ${end.slice(11, 16)}`;
+function formatTime(iso: string): string {
+  return iso.slice(11, 16);
+}
+
+/** Cùng ngày: "13/12/2026 · 08:00 - 11:00"; khác ngày: "17:23 13/12/2026 - 17:00 17/12/2026" */
+function formatSchedule(start: string | null, end: string | null): string {
+  if (!start) return 'Chưa xếp lịch';
+  if (!end) return `${formatTime(start)} ${formatDate(start)}`;
+  if (start.slice(0, 10) === end.slice(0, 10)) {
+    return `${formatDate(start)} · ${formatTime(start)} - ${formatTime(end)}`;
+  }
+  return `${formatTime(start)} ${formatDate(start)} - ${formatTime(end)} ${formatDate(end)}`;
 }
 
 export const DefenseCouncilPage: React.FC = () => {
   const navigate = useNavigate();
-  const currentSemesterQuery = useLecturerCurrentSemester();
-  const semesterId = currentSemesterQuery.data?.publicId;
+  const basePath = useLecturerBasePath();
+  const semesterFilter = useDefenseSemesterFilter();
+  const semesterId = semesterFilter.selectedSemesterId || undefined;
 
-  const { data: serverCouncils, isPending: councilsLoading } = useMyCouncils(semesterId);
+  const { data: serverCouncils, isPending: councilsLoading } = useMyCouncils(
+    semesterId,
+    !semesterFilter.semestersLoading,
+  );
 
   const [roleFilter, setRoleFilter] = useState<'all' | 'Chủ tịch' | 'Thư ký' | 'Ủy viên'>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const now = useNow();
 
-  // Danh sách hội đồng lấy hoàn toàn từ server
+  // Danh sách hội đồng lấy hoàn toàn từ server; đang diễn ra lên đầu, rồi chưa bắt đầu, cuối cùng đã hoàn thành
   const councilList: CouncilItem[] = useMemo(
     () =>
-      (serverCouncils ?? []).map((sc) => ({
+      (serverCouncils ?? [])
+        .map((sc): CouncilItem => ({
         id: sc.councilPublicId,
         code: sc.code,
         subTitle: sc.name,
-        date: formatDate(sc.defenseStartTime),
-        timeRange: formatTimeRange(sc.defenseStartTime, sc.defenseEndTime),
+        schedule: formatSchedule(sc.defenseStartTime, sc.defenseEndTime),
         room: sc.location || 'Chưa xếp phòng',
         role:
           sc.myRole === 'CHAIRPERSON' ? 'Chủ tịch' : sc.myRole === 'SECRETARY' ? 'Thư ký' : 'Ủy viên',
         roleKey: sc.myRole,
         studentCount: sc.studentCount,
-        statusLabel: STATUS_LABEL[sc.status] ?? sc.status,
-        isPublished: sc.status === 'PUBLISHED',
-      })),
-    [serverCouncils],
+        progress: councilProgress(sc, now),
+        sortKey: sc.defenseStartTime ?? '9999',
+      }))
+        .sort(
+          (a, b) =>
+            PROGRESS_ORDER[a.progress] - PROGRESS_ORDER[b.progress] ||
+            // Đã hoàn thành: gần nhất lên trước; còn lại: sớm nhất lên trước
+            (a.progress === 'completed' ? b.sortKey.localeCompare(a.sortKey) : a.sortKey.localeCompare(b.sortKey)),
+        ),
+    [serverCouncils, now],
   );
 
   const countAll = councilList.length;
@@ -75,18 +105,26 @@ export const DefenseCouncilPage: React.FC = () => {
   const countSecretary = councilList.filter((c) => c.role === 'Thư ký').length;
   const countMember = councilList.filter((c) => c.role === 'Ủy viên').length;
 
-  const filteredCouncils = useMemo(() => {
-    if (roleFilter === 'all') return councilList;
-    return councilList.filter((c) => c.role === roleFilter);
-  }, [councilList, roleFilter]);
+  const countByStatus = (s: StatusFilter) =>
+    s === 'all' ? councilList.length : councilList.filter((c) => c.progress === s).length;
+
+  const filteredCouncils = useMemo(
+    () =>
+      councilList.filter(
+        (c) =>
+          (roleFilter === 'all' || c.role === roleFilter) &&
+          (statusFilter === 'all' || c.progress === statusFilter),
+      ),
+    [councilList, roleFilter, statusFilter],
+  );
 
   return (
-    <div className="max-w-[1520px] w-full mx-auto space-y-4">
-      {/* Table Card Matching 100% Image 5 */}
-      <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden">
-        {/* Top Filter Pills Toolbar */}
-        <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col gap-2">
-          <div className="flex items-center gap-2 flex-wrap">
+    <div className="w-full space-y-3">
+      {/* Top Filter Pills Toolbar (đặt trực tiếp trên nền trang giống TBM) */}
+      <div className="flex flex-col gap-2.5">
+        <div className="flex items-center gap-2 flex-wrap">
+          <DefenseSemesterFilter filter={semesterFilter} />
+
             {/* Tất cả */}
             <button
               type="button"
@@ -172,22 +210,54 @@ export const DefenseCouncilPage: React.FC = () => {
             </button>
           </div>
 
-          <p className="text-[11.5px] text-slate-500 mt-1">
-            Hiển thị toàn bộ {filteredCouncils.length} hội đồng được phân công
-          </p>
+          {/* Lọc theo trạng thái Hội đồng */}
+          <div
+            role="tablist"
+            aria-label="Lọc theo trạng thái"
+            className="inline-flex flex-wrap gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200/90 w-fit mt-1"
+          >
+            {STATUS_TABS.map((tab) => {
+              const active = statusFilter === tab.value;
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setStatusFilter(tab.value)}
+                  className={`h-8 px-3 rounded-lg text-[13px] transition cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-white text-[#1565C0] font-bold shadow-xs ring-1 ring-blue-200/80'
+                      : 'bg-slate-200/85 text-slate-600 hover:bg-slate-300/75 hover:text-slate-900 font-medium'
+                  }`}
+                >
+                  {tab.label}
+                  <span
+                    className={`ml-1.5 px-1.5 py-0.5 rounded-full text-[11px] font-bold ${
+                      active ? 'bg-[#E3F2FD] text-[#1565C0]' : 'bg-slate-300/80 text-slate-600'
+                    }`}
+                  >
+                    {countByStatus(tab.value)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
+
+      <div className="bg-white border border-slate-200/90 rounded-xl shadow-xs overflow-hidden">
 
         {/* Councils Table matching Image 5 */}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
-            <thead className="bg-slate-50 text-slate-600 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200">
+            <thead className="bg-slate-100 text-slate-700 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200">
               <tr>
                 <th className="py-3 px-4 w-12 text-center">STT</th>
                 <th className="py-3 px-4 min-w-[240px]">Hội đồng</th>
                 <th className="py-3 px-4 min-w-[220px]">Thời gian & Địa điểm</th>
+                <th className="py-3 px-4 min-w-[140px] text-center">Trạng thái</th>
                 <th className="py-3 px-4 min-w-[120px] text-center">Vai trò</th>
                 <th className="py-3 px-4 min-w-[120px]">Quy mô</th>
-                <th className="py-3 px-4 min-w-[140px]">Trạng thái</th>
                 <th className="py-3 px-4 min-w-[110px] text-center">Thao tác</th>
               </tr>
             </thead>
@@ -195,12 +265,19 @@ export const DefenseCouncilPage: React.FC = () => {
               {filteredCouncils.length === 0 && (
                 <tr>
                   <td colSpan={7} className="py-10 px-4 text-center text-slate-500 text-[12.5px]">
-                    {councilsLoading ? 'Đang tải danh sách hội đồng...' : 'Bạn chưa được phân công vào hội đồng nào.'}
+                    {councilsLoading
+                      ? 'Đang tải danh sách hội đồng...'
+                      : councilList.length > 0
+                        ? 'Không có hội đồng nào phù hợp bộ lọc.'
+                        : 'Bạn chưa được phân công vào hội đồng nào trong học kỳ này.'}
                   </td>
                 </tr>
               )}
               {filteredCouncils.map((c, idx) => (
-                <tr key={c.id} className="hover:bg-slate-50/70 transition">
+                <tr
+                  key={c.id}
+                  className={`hover:bg-slate-50/70 transition ${c.progress === 'completed' ? 'bg-slate-50/40' : ''}`}
+                >
                   {/* STT */}
                   <td className="py-3.5 px-4 text-center font-bold text-slate-400">
                     {idx + 1}
@@ -208,10 +285,7 @@ export const DefenseCouncilPage: React.FC = () => {
 
                   {/* Hội đồng */}
                   <td className="py-3.5 px-4">
-                    <div className="font-extrabold text-[#1565C0] text-[13px]">
-                      {c.code}
-                    </div>
-                    <div className="text-slate-800 font-medium text-[11.5px] line-clamp-1 mt-0.5">
+                    <div className="font-extrabold text-[#1565C0] text-[13px] line-clamp-2" title={c.subTitle}>
                       {c.subTitle}
                     </div>
                   </td>
@@ -219,11 +293,16 @@ export const DefenseCouncilPage: React.FC = () => {
                   {/* Thời gian & Địa điểm */}
                   <td className="py-3.5 px-4">
                     <div className="font-bold text-slate-800 text-[11.5px]">
-                      {c.date} · {c.timeRange}
+                      {c.schedule}
                     </div>
                     <div className="text-slate-500 text-[11px] mt-0.5 truncate">
                       {c.room}
                     </div>
+                  </td>
+
+                  {/* Trạng thái */}
+                  <td className="py-3.5 px-4 text-center">
+                    <ProgressStatusBadge status={c.progress} />
                   </td>
 
                   {/* Vai trò */}
@@ -246,24 +325,11 @@ export const DefenseCouncilPage: React.FC = () => {
                     <div className="font-bold text-slate-900">{c.studentCount} sinh viên</div>
                   </td>
 
-                  {/* Trạng thái */}
-                  <td className="py-3.5 px-4">
-                    <span
-                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                        c.isPublished
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : 'bg-slate-50 text-slate-600 border-slate-200'
-                      }`}
-                    >
-                      {c.statusLabel}
-                    </span>
-                  </td>
-
                   {/* Thao tác */}
                   <td className="py-3.5 px-4 text-center">
                     <button
                       type="button"
-                      onClick={() => navigate(`/lecturer/defense/councils/${c.id}?tab=members`)}
+                      onClick={() => navigate(`${basePath}/defense/councils/${c.id}?tab=members`)}
                       className="h-8.5 px-3.5 rounded-xl bg-[#1565C0] hover:bg-[#0D47A1] text-white text-xs font-bold transition cursor-pointer shadow-2xs whitespace-nowrap"
                     >
                       Vào chi tiết

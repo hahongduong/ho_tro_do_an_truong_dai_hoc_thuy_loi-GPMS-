@@ -2,7 +2,6 @@ package com.example.tlu_gpms_system.features.account.controller;
 
 import com.example.tlu_gpms_system.common.enums.ActiveStatus;
 import com.example.tlu_gpms_system.common.enums.SemesterStatus;
-import com.example.tlu_gpms_system.features.account.dto.request.StudentCreationRequest;
 import com.example.tlu_gpms_system.features.account.dto.request.StudentUpdateRequest;
 import com.example.tlu_gpms_system.features.account.entity.Account;
 import com.example.tlu_gpms_system.features.account.entity.Permission;
@@ -283,20 +282,6 @@ class StudentManagementIntegrationTest {
         return student;
     }
 
-    private StudentCreationRequest buildCreationRequest(String studentCode, String firstName, String lastName,
-                                                        String email, String phone, String majorName) {
-        return StudentCreationRequest.builder()
-                .studentCode(studentCode)
-                .firstName(firstName)
-                .lastName(lastName)
-                .email(email)
-                .phone(phone)
-                .batch("K65")
-                .className("65KTPM1")
-                .major(majorName)
-                .build();
-    }
-
     private StudentUpdateRequest buildUpdateRequest(Student s, String newFirst, String newLast,
                                                     String newPhone, String newClass) {
         return StudentUpdateRequest.builder()
@@ -437,185 +422,6 @@ class StudentManagementIntegrationTest {
                 .andExpect(jsonPath("$.data.className").value(managedStudent.getClassName()))
                 .andExpect(jsonPath("$.data.batch").value(managedStudent.getBatch()))
                 .andExpect(jsonPath("$.data.accountStatus").value(true));
-    }
-
-    @Test
-    @IntegrationTestCase(
-            id = "ITC004",
-            function = "Create Student Manually",
-            description = "Verify creating a new student manually in the managed major persists Account, Student, and ThesisTopic in the current semester and displays them in the table",
-            procedure = "1. Open \"/department/student-management\" as a Head of Major and click \"Thêm sinh viên\".\n"
-                    + "2. Fill all 8 valid fields with a major managed by the Head of Major and click \"Thêm sinh viên\".",
-            expected = "1. The API POST /student returns HTTP 200 with code = 1000 and message \"Thêm sinh viên thành công\".\n"
-                    + "2. A green toast \"Thêm sinh viên thành công\" is displayed and the dialog closes.\n"
-                    + "3. The database contains the new active Account (status = true), Student, and ThesisTopic (STAGE_1_REGISTERING_ADVISOR, IN_PROGRESS) in the current semester.",
-            precondition = "1. An active Head of Major account and an ONGOING current semester exist in the system."
-    )
-    void ITC004_createStudentManually_persistsAccountStudentAndTopic() throws Exception {
-        StudentCreationRequest req = buildCreationRequest(
-                "9981000004", "Nguyễn Minh", "Tâm", "itc.sv.9981000004@gmail.com", "0993200004", managedMajor.getName()
-        );
-
-        mockMvc.perform(post("/student")
-                        .cookie(headCookie)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(req)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(1000))
-                .andExpect(jsonPath("$.message").value("Thêm sinh viên thành công"));
-
-        entityManager.flush();
-        entityManager.clear();
-        Student saved = studentRepository.findAllByStudentCodeIn(List.of("9981000004")).get(0);
-        assertThat(saved.getAccount().getEmail()).isEqualTo("itc.sv.9981000004@gmail.com");
-        assertThat(saved.getAccount().getStatus()).isTrue();
-        assertThat(saved.getMajor().getId()).isEqualTo(managedMajor.getId());
-        List<ThesisTopic> topics = thesisTopicRepository.findAllByStudentIdIn(List.of(saved.getId()));
-        assertThat(topics).hasSize(1);
-        assertThat(topics.get(0).getCurrentStage()).isEqualTo(ThesisStage.STAGE_1_REGISTERING_ADVISOR);
-        assertThat(topics.get(0).getStatus()).isEqualTo(TopicStatus.IN_PROGRESS);
-    }
-
-    @Test
-    @IntegrationTestCase(
-            id = "ITC005",
-            function = "Create Student Manually",
-            description = "Verify manual creation rejects empty fields and invalid formats (studentCode, email domain @gmail.com, phone, batch, className) without writing to the database",
-            procedure = "1. Open \"Thêm sinh viên\" dialog and submit with empty fields.\n"
-                    + "2. Enter invalid formats (e.g., 5-digit studentCode, \"@tlu.edu.vn\" email, invalid phone, invalid batch) and submit.\n"
-                    + "3. Call POST /student directly with invalid inputs to verify server-side validation.",
-            expected = "1. Form validation displays Vietnamese error messages for each invalid/empty field and prevents invalid creation.\n"
-                    + "2. Direct POST /student with invalid data returns HTTP 400 with code = 4000.\n"
-                    + "3. No Account or Student record is inserted into the database.",
-            precondition = "1. An active Head of Major account and an ONGOING current semester exist in the system."
-    )
-    void ITC005_createStudentValidation_rejectsInvalidInputs() throws Exception {
-        StudentCreationRequest invalidDomain = buildCreationRequest(
-                "9981000005", "Nguyễn Văn", "An", "sinhvien@tlu.edu.vn", "0993200005", managedMajor.getName()
-        );
-        mockMvc.perform(post("/student")
-                        .cookie(headCookie)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(invalidDomain)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(4000))
-                .andExpect(jsonPath("$.message").value("Email sinh viên phải có đuôi @gmail.com"));
-
-        StudentCreationRequest multiInvalid = buildCreationRequest(
-                "123", "Nguyễn 123", "An", "sinhvien@tlu.edu.vn", "123", managedMajor.getName()
-        );
-        mockMvc.perform(post("/student")
-                        .cookie(headCookie)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(multiInvalid)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(4000))
-                .andExpect(jsonPath("$.message", containsString("không hợp lệ, vui lòng kiểm tra lại")));
-
-        assertThat(studentRepository.findAllByStudentCodeIn(List.of("9981000005"))).isEmpty();
-    }
-
-    @Test
-    @IntegrationTestCase(
-            id = "ITC006",
-            function = "Create Student Manually",
-            description = "Verify manual creation rejects duplicate studentCode, email, or phone against existing accounts with HTTP 409 code 3014",
-            procedure = "1. Open \"Thêm sinh viên\" dialog and enter a studentCode, email, or phone that already belongs to another account.\n"
-                    + "2. Submit the form.",
-            expected = "1. The API POST /student returns HTTP 409 with code = 3014 and message ending in \"trùng với tài khoản đã tồn tại trong hệ thống\".\n"
-                    + "2. The dialog remains open and displays the server error alert without inserting duplicate rows into the database.",
-            precondition = "1. An active Head of Major account and an existing student/account exist in the system."
-    )
-    void ITC006_createStudentDuplicate_returns409() throws Exception {
-        StudentCreationRequest dupReq = buildCreationRequest(
-                managedStudent.getStudentCode(),
-                "Trần Văn",
-                "Bình",
-                "itc.sv.9981000006@gmail.com",
-                managedStudent.getAccount().getPhone(),
-                managedMajor.getName()
-        );
-
-        mockMvc.perform(post("/student")
-                        .cookie(headCookie)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(dupReq)))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value(3014))
-                .andExpect(jsonPath("$.message").value("Mã sinh viên, Số điện thoại trùng với tài khoản đã tồn tại trong hệ thống"));
-    }
-
-    @Test
-    @IntegrationTestCase(
-            id = "ITC007",
-            function = "Create Student Manually",
-            description = "Verify manual re-entry of an existing student in the current semester warns 1101 when unchanged and updates className/phone when modified",
-            procedure = "1. Submit \"Thêm sinh viên\" with identical information of an existing student in the current semester.\n"
-                    + "2. Open \"Thêm sinh viên\" again with the same 6 immutable fields but modified \"Lớp\" and \"Số điện thoại\", and submit.",
-            expected = "1. Identical input returns HTTP 200 with code = 1101 and message \"Sinh viên đã có trong học kỳ, thông tin không thay đổi\" (yellow warning toast).\n"
-                    + "2. Modified className and phone return HTTP 200 with code = 1000 and message \"Đã cập nhật: Lớp, Số điện thoại\", updating the database accordingly.",
-            precondition = "1. A student already exists in the current semester within the Head of Major managed major."
-    )
-    void ITC007_reenterExistingStudent_warns1101AndUpdatesWhenChanged() throws Exception {
-        StudentCreationRequest identicalReq = buildCreationRequest(
-                managedStudent.getStudentCode(),
-                managedStudent.getAccount().getFirstName(),
-                managedStudent.getAccount().getLastName(),
-                managedStudent.getAccount().getEmail(),
-                managedStudent.getAccount().getPhone(),
-                managedMajor.getName()
-        );
-
-        mockMvc.perform(post("/student")
-                        .cookie(headCookie)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(identicalReq)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(1101))
-                .andExpect(jsonPath("$.message").value("Sinh viên đã có trong học kỳ, thông tin không thay đổi"));
-
-        identicalReq.setClassName("65KTPM2");
-        identicalReq.setPhone("0993999007");
-        mockMvc.perform(post("/student")
-                        .cookie(headCookie)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(identicalReq)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(1000))
-                .andExpect(jsonPath("$.message").value("Đã cập nhật: Lớp, Số điện thoại"));
-
-        entityManager.flush();
-        entityManager.clear();
-        Student updated = studentRepository.findById(managedStudent.getId()).orElseThrow();
-        assertThat(updated.getClassName()).isEqualTo("65KTPM2");
-        assertThat(updated.getAccount().getPhone()).isEqualTo("0993999007");
-    }
-
-    @Test
-    @IntegrationTestCase(
-            id = "ITC008",
-            function = "Create Student Manually",
-            description = "Verify manual creation selecting an out-of-scope major is rejected with HTTP 403 code 3018 and writes nothing to the database",
-            procedure = "1. Open \"Thêm sinh viên\" dialog as a Head of Major.\n"
-                    + "2. Fill valid student details and select a major not managed by this Head of Major, then submit.",
-            expected = "1. The API POST /student returns HTTP 403 with code = 3018 and message \"Bạn không có quyền thao tác trên ngành này\".\n"
-                    + "2. The dialog displays the error message and creates no record in the database.",
-            precondition = "1. An active Head of Major account and at least one other active major outside their scope exist."
-    )
-    void ITC008_createStudentOutOfScopeMajor_returns403() throws Exception {
-        StudentCreationRequest outScopeReq = buildCreationRequest(
-                "9981000008", "Phạm Minh", "Khôi", "itc.sv.9981000008@gmail.com", "0993200008", outOfScopeMajor.getName()
-        );
-
-        mockMvc.perform(post("/student")
-                        .cookie(headCookie)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(outScopeReq)))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(3018))
-                .andExpect(jsonPath("$.message").value("Bạn không có quyền thao tác trên ngành này"));
-
-        assertThat(studentRepository.findAllByStudentCodeIn(List.of("9981000008"))).isEmpty();
     }
 
     @Test
@@ -995,7 +801,7 @@ class StudentManagementIntegrationTest {
             roleSession = "Student (STUDENT), logged in",
             technique = Technique.EP,
             given = "Logged in as an active Student without VIEW_STUDENT, EXPORT_STUDENT, or IMPORT_STUDENT authorities",
-            when = "Open \"/department/student-management\" in the browser and call GET /student, GET /student/{publicId}, POST /student, PUT /student/{publicId}, DELETE /student/{publicId}, POST /student/import, and GET /student/export",
+            when = "Open \"/department/student-management\" in the browser and call GET /student, GET /student/{publicId}, PUT /student/{publicId}, DELETE /student/{publicId}, POST /student/import, and GET /student/export",
             then = "All API calls return HTTP 403 with code = 2001 (\"Bạn không có quyền truy cập (access denied)\"); the browser denies access and renders no student management data"
     )
     void TC_SEC_078_studentRoleForbidden_returns403() throws Exception {
@@ -1004,11 +810,6 @@ class StudentManagementIntegrationTest {
                 .andExpect(jsonPath("$.code").value(2001));
 
         mockMvc.perform(get("/student/{publicId}", managedStudent.getPublicId()).cookie(studentCookie))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(2001));
-
-        mockMvc.perform(post("/student").cookie(studentCookie)
-                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(2001));
 
@@ -1035,15 +836,10 @@ class StudentManagementIntegrationTest {
             roleSession = "Supervisor (SUPERVISOR), logged in",
             technique = Technique.EP,
             given = "Logged in as an active Supervisor without IMPORT_STUDENT authority",
-            when = "Call POST /student, POST /student/import, PUT /student/{publicId}, and DELETE /student/{publicId}",
+            when = "Call POST /student/import, PUT /student/{publicId}, and DELETE /student/{publicId}",
             then = "All write endpoints return HTTP 403 with code = 2001 and write no data to the database"
     )
     void TC_SEC_079_supervisorWriteEndpointsForbidden_returns403() throws Exception {
-        mockMvc.perform(post("/student").cookie(supervisorCookie)
-                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(2001));
-
         MockMultipartFile dummy = new MockMultipartFile("file", "t.xlsx", XLSX_CONTENT_TYPE, new byte[]{1, 2});
         mockMvc.perform(multipart("/student/import").file(dummy).cookie(supervisorCookie))
                 .andExpect(status().isForbidden())
@@ -1064,26 +860,14 @@ class StudentManagementIntegrationTest {
     @Test
     @SecurityTestCase(
             id = "TC-SEC-080",
-            scenario = "Major scope isolation: Head of Major attempts to create, update, or delete a student in another major",
+            scenario = "Major scope isolation: Head of Major attempts to update or delete a student in another major",
             roleSession = "Head of Major (HEAD_OF_MAJOR), logged in",
             technique = Technique.EP,
             given = "Logged in as a Head of Major managing Major A while Major B and a student in Major B exist in the database",
-            when = "Call POST /student with Major B, and call PUT /student/{publicId} and DELETE /student/{publicId}?semesterId=... targeting a student in Major B",
-            then = "POST /student returns HTTP 403 with code = 3018 (\"Bạn không có quyền thao tác trên ngành này\"); PUT and DELETE return HTTP 403 with code = 3032 (\"Bạn không có quyền thao tác với sinh viên không thuộc ngành phụ trách\"); database records in Major B remain unchanged"
+            when = "Call PUT /student/{publicId} and DELETE /student/{publicId}?semesterId=... targeting a student in Major B",
+            then = "PUT and DELETE return HTTP 403 with code = 3032 (\"Bạn không có quyền thao tác với sinh viên không thuộc ngành phụ trách\"); database records in Major B remain unchanged"
     )
     void TC_SEC_080_majorScopeIsolation_blocksCrossMajorWrites() throws Exception {
-        StudentCreationRequest postOut = buildCreationRequest(
-                "9981000080", "Phạm Thị", "Hoa", "itc.sv.9981000080@gmail.com", "0993200080", outOfScopeMajor.getName()
-        );
-        mockMvc.perform(post("/student")
-                        .cookie(headCookie)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(postOut)))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(3018))
-                .andExpect(jsonPath("$.message").value("Bạn không có quyền thao tác trên ngành này"));
-        assertThat(studentRepository.findAllByStudentCodeIn(List.of("9981000080"))).isEmpty();
-
         StudentUpdateRequest putOut = buildUpdateRequest(
                 outOfScopeStudent,
                 outOfScopeStudent.getAccount().getFirstName(),

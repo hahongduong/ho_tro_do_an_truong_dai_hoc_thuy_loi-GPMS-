@@ -41,5 +41,11 @@ public class CouncilGradingBoardResponse {
     boolean canCompleteDefense;
     boolean canViewAllScores;
 
+    // Quyền "Chốt ca" (cùng quyền Hoàn tất bảo vệ: Chủ tịch / Thư ký)
+    boolean canFinalizeSession;
+
+    // Các ca bảo vệ của Hội đồng (ngày, giờ, trạng thái chốt) để màn Chấm điểm chia theo ca
+    List<DefenseSessionResponse> sessions;
+
     List<CouncilGradingItemResponse> students;
 }

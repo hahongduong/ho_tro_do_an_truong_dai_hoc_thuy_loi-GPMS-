@@ -130,7 +130,7 @@ describe('StudentReportsPage', () => {
 
     // Khối Phiếu theo dõi chỉ hiển thị tên phiếu mà giảng viên đẩy lên
     expect(screen.getByText('Phiếu theo dõi tiến độ')).toBeInTheDocument()
-    expect(screen.getByText('Phieu_theo_doi_2051060001.pdf')).toBeInTheDocument()
+    expect(screen.getByText('Nguyen_Van_An_PTDHD')).toBeInTheDocument()
     expect(screen.queryByText('Giảng viên tải lên:')).not.toBeInTheDocument()
     expect(screen.queryByText('Thời gian cập nhật:')).not.toBeInTheDocument()
     expect(screen.queryByText('Ghi chú của GVHD:')).not.toBeInTheDocument()
@@ -247,17 +247,17 @@ describe('StudentReportsPage', () => {
 
     const { container } = renderPage()
 
-    const reportLink = screen.getByRole('link', { name: 'Pham Thai An' })
+    const reportLink = screen.getByRole('link', { name: 'Pham_Thai_An_Baocao' })
     expect(reportLink).toHaveAttribute(
       'href',
       'https://res.cloudinary.com/demo/raw/upload/bao_cao_bat_ky.pdf',
     )
     expect(reportLink).toHaveAttribute('target', '_blank')
 
-    const progressLink = screen.getByRole('link', { name: 'Phieu_theo_doi_2051060001.pdf' })
+    const progressLink = screen.getByRole('link', { name: 'Pham_Thai_An_PTDHD' })
     expect(progressLink).toHaveAttribute('target', '_blank')
 
-    const plagiarismLink = screen.getByRole('link', { name: 'minh_chung_dao_van.pdf' })
+    const plagiarismLink = screen.getByRole('link', { name: 'Pham_Thai_An_PKQTL' })
     expect(plagiarismLink).toHaveAttribute('target', '_blank')
 
     // Chỉ có 3 link (phiếu theo dõi, báo cáo SV nộp, minh chứng trùng lặp) — không còn link icon mắt

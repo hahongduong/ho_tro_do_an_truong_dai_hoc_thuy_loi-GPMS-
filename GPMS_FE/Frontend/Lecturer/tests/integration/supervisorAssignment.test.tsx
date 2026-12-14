@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import SupervisorAssignmentPage from '@/features/department/lecturer_management/pages/SupervisorAssignmentPage'
@@ -152,7 +152,7 @@ describe('SupervisorAssignmentPage', () => {
     renderPage()
 
     expect(screen.getByText('Phân công GVHD')).toBeInTheDocument()
-    expect(screen.getByText('Thiết lập mặc định')).toBeInTheDocument()
+    expect(screen.getByText('Thiết lập hạn mức')).toBeInTheDocument()
 
     await waitFor(() => {
       expect(screen.getByTitle('Học hàm / Học vị')).toBeInTheDocument()
@@ -163,11 +163,11 @@ describe('SupervisorAssignmentPage', () => {
     })
   })
 
-  it('bấm "Thiết lập mặc định" mở popup cấu hình hạn mức theo chức danh', async () => {
+  it('bấm "Thiết lập hạn mức" mở popup cấu hình hạn mức theo chức danh', async () => {
     const u = userEvent.setup()
     renderPage()
 
-    await u.click(screen.getByText('Thiết lập mặc định'))
+    await u.click(screen.getByText('Thiết lập hạn mức'))
     expect(
       screen.getByText('Thiết lập hạn mức theo chức danh'),
     ).toBeInTheDocument()
@@ -198,28 +198,14 @@ describe('SupervisorAssignmentPage', () => {
     })
   })
 
-  it('thay đổi hạn mức GVHD gọi supervisorService.updateLecturerQuota với teacherId/advisorId và semesterId', async () => {
-    const updateSpy = vi
-      .spyOn(supervisorService, 'updateLecturerQuota')
-      .mockResolvedValue('Cập nhật hạn mức thành công')
-
+  it('hạn mức GVHD chỉ hiển thị, không cho sửa riêng từng giảng viên', async () => {
     renderPage([ADVISOR_BAO_QUOTA_8])
 
     await waitFor(() => {
-      expect(screen.getByDisplayValue('8')).toBeInTheDocument()
+      expect(screen.getByText('2/8 SV')).toBeInTheDocument()
     })
 
-    fireEvent.change(screen.getByDisplayValue('8'), { target: { value: '10' } })
-
-    await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          teacherOrAdvisorId: 1,
-          quota: 10,
-          semesterId: 'sem-curr',
-        }),
-      )
-    })
+    expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
   })
 
   it('bấm "Import File" mở popup ImportAdvisorsDialog kiểm tra các quy tắc đối soát tự động', async () => {

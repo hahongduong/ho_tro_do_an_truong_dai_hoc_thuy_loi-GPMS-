@@ -5,6 +5,8 @@ export interface BreadcrumbNavItem {
   /** true: chỉ khớp đúng URL này (dùng cho trang gốc như Dashboard) */
   end?: boolean
   children?: BreadcrumbNavItem[]
+  /** Màn hình gộp thành tab trong trang của mục cha: breadcrumb giống menu con */
+  tabs?: BreadcrumbNavItem[]
 }
 
 function normalize(path: string) {
@@ -27,7 +29,7 @@ export function getNavBreadcrumbs(items: BreadcrumbNavItem[], pathname: string):
   // Gom mọi mục (cha và con) kèm chuỗi nhãn của nó, rồi chọn mục khớp có đường dẫn dài nhất
   const candidates = items.flatMap((item) => [
     { item, labels: [item.label] },
-    ...(item.children ?? []).map((child) => ({ item: child, labels: [item.label, child.label] })),
+    ...[...(item.children ?? []), ...(item.tabs ?? [])].map((child) => ({ item: child, labels: [item.label, child.label] })),
   ])
 
   let best: { labels: string[]; length: number } | undefined

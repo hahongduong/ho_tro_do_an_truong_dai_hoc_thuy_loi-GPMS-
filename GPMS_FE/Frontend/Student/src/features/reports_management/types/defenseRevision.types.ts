@@ -27,6 +27,7 @@ export interface DefenseRevisionResponse {
   revisionPublicId: string
   defenseAssignmentPublicId: string
   councilCode: string
+  councilName?: string | null
   studentCode: string
   studentName: string
   topicName: string | null

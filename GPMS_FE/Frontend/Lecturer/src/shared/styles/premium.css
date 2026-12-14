@@ -13,17 +13,8 @@
   --gradient-primary: linear-gradient(135deg, #6366f1 0%, #a855f7 100%);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ink: #f8fafc;
-    --muted: #94a3b8;
-    --line: #334155;
-    --bg-main: #0f172a;
-    --card-bg: rgba(30, 41, 59, 0.7);
-    --card-shadow: 0 10px 40px -10px rgba(0, 0, 0, 0.5);
-    --glass-border: 1px solid rgba(255, 255, 255, 0.1);
-  }
-}
+/* Portal chưa có giao diện tối: không đổi màu theo prefers-color-scheme của trình duyệt/hệ điều hành.
+   (Trước đây --ink đổi sang trắng khi máy bật chế độ tối, làm tiêu đề h1/h2 gần như vô hình trên nền trắng.) */
 
 body {
   background: var(--bg-main);

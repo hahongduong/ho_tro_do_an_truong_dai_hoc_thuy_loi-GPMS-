@@ -235,7 +235,7 @@ describe('topicProposalService', () => {
   })
 
   describe('getCounts', () => {
-    it('tính chính xác số lượng đơn theo trạng thái', () => {
+    it('tính chính xác số đơn theo trạng thái, số SV chưa gửi và số SV ở tab Tất cả', () => {
       const items: TopicTitleHistoryResponse[] = [
         { status: 'PENDING' } as any,
         { status: 'PENDING' } as any,
@@ -243,12 +243,14 @@ describe('topicProposalService', () => {
         { status: 'REJECTED' } as any,
       ]
 
-      const counts = topicProposalService.getCounts(items)
+      // 2 SV chưa gửi đơn, tab Tất cả có 5 SV (3 SV có đơn + 2 SV chưa gửi)
+      const counts = topicProposalService.getCounts(items, 2, 5)
       expect(counts).toEqual({
         pending: 2,
         approved: 1,
         rejected: 1,
-        all: 4,
+        unsubmitted: 2,
+        all: 5,
       })
     })
   })

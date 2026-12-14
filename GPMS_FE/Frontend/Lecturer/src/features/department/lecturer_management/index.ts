@@ -10,3 +10,4 @@ export { default as SupervisorAssignmentPage } from './pages/SupervisorAssignmen
 export { default as ReviewerAssignmentPage } from './pages/ReviewerAssignmentPage'
 export { ImportAdvisorsDialog } from './components/ImportAdvisorsDialog'
 export { AdvisorImportResult } from './components/AdvisorImportResult'
+export { SemesterScopeFilter } from './components/SemesterScopeFilter'

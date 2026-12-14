@@ -1,3 +1,4 @@
+import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-react'
 import { cn } from '@/shared/utils/cn'
 import { toScoreRows } from '../services/score.service'
 import type { StudentScoreResponse } from '../types/score.types'
@@ -7,6 +8,9 @@ interface ScoreResultCardProps {
 }
 
 const formatScore = (score: number | null) => (score === null ? null : score.toFixed(1))
+
+// Mức đạt phản biện theo QĐ 1305 (BE: ScoreConstants.PASS_SCORE). examinerPassed do BE tính, ở đây chỉ để hiển thị nhãn
+const REVIEW_PASS_SCORE_LABEL = '5.5'
 
 export function ScoreResultCard({ item }: ScoreResultCardProps) {
   const rows = toScoreRows(item)
@@ -29,19 +33,54 @@ export function ScoreResultCard({ item }: ScoreResultCardProps) {
         )}
       </div>
 
+      {item.topicStatus === 'DISQUALIFIED' && (
+        <div
+          role="alert"
+          className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-1"
+        >
+          <p className="font-bold flex items-center gap-1.5">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            Kết quả: Không đạt (đề tài bị đình chỉ)
+          </p>
+          {item.disqualificationReason && (
+            <p className="text-[11px] text-rose-700">Lý do: {item.disqualificationReason}</p>
+          )}
+        </div>
+      )}
+
       {/* Điểm tổng kết: luôn lấy finalScore của BE, không tự tính */}
       <div className="pt-1">
         {item.finalScore !== null ? (
-          <div className="text-sm font-medium text-slate-600">
-            Điểm tổng kết:{' '}
-            <span className="text-2xl font-bold text-[#1565C0]">{item.finalScore.toFixed(1)}</span>
+          <div className="flex items-center gap-3 flex-wrap text-sm font-medium text-slate-600">
+            <span>
+              Điểm tổng kết:{' '}
+              <span className="text-2xl font-bold text-[#1565C0]">{item.finalScore.toFixed(1)}</span>
+            </span>
+            {/* Kết quả Đạt / Không đạt do BE xét (điểm Hội đồng và điểm tổng kết đều ≥ 5.5) */}
+            {item.defenseResult && (
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border',
+                  item.defenseResult === 'PASSED'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-rose-50 text-rose-700 border-rose-200',
+                )}
+              >
+                {item.defenseResult === 'PASSED' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                ) : (
+                  <XCircle className="w-3.5 h-3.5" />
+                )}
+                Kết quả: {item.defenseResult === 'PASSED' ? 'Đạt' : 'Không đạt'}
+              </span>
+            )}
           </div>
         ) : (
           <div className="space-y-0.5">
             <div className="text-sm font-semibold text-slate-700">Chưa có điểm tổng kết</div>
             <div className="text-xs italic text-slate-500">
               {/* Điểm tổng kết tính theo QĐ1305 khi có kết quả bảo vệ (không có trọng số) */}
-              Chờ đủ điểm Hướng dẫn, Phản biện và Hội đồng.
+              Điểm Hội đồng và điểm tổng kết được công bố sau khi Hội đồng hoàn tất bảo vệ.
             </div>
           </div>
         )}
@@ -74,7 +113,9 @@ export function ScoreResultCard({ item }: ScoreResultCardProps) {
                             : 'bg-rose-50 text-rose-700 border-rose-200',
                         )}
                       >
-                        {row.passed ? 'PB ≥ 5.0' : 'PB < 5.0'}
+                        {row.passed
+                          ? `PB ≥ ${REVIEW_PASS_SCORE_LABEL}`
+                          : `PB < ${REVIEW_PASS_SCORE_LABEL}`}
                       </span>
                     )}
                   </div>

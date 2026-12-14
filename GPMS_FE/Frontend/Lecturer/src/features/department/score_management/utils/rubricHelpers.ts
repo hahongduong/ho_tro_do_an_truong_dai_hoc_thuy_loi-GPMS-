@@ -41,6 +41,15 @@ export function formatSemesterShort(semester: SemesterRef | null): string {
   return match ? `${match[2]} - ${match[1]}` : semester.name
 }
 
+/**
+ * Tách học kỳ thành 2 dòng cho bảng: dòng 1 = tên học kỳ ("Học kỳ 1"), dòng 2 = năm học ("2026-2027").
+ */
+export function splitSemesterShort(semester: SemesterRef | null): { term: string; year: string } | null {
+  if (!semester) return null
+  const match = /^(.*?)\s+năm học\s+(\S+)$/i.exec(semester.name.trim())
+  return match ? { term: match[1], year: match[2] } : { term: semester.name, year: '' }
+}
+
 // ---------------------------------------------------------------------------
 // Lọc ô chọn "Từ kỳ" / "Đến kỳ" (đặc tả mục 6.1). Chỉ để chặn sớm, BE vẫn kiểm tra lại (3123, 3124)
 // ---------------------------------------------------------------------------

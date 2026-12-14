@@ -1,5 +1,7 @@
 package com.example.tlu_gpms_system.features.defense.service;
 
+import com.example.tlu_gpms_system.features.defense.enums.DefenseScoreGroup;
+import com.example.tlu_gpms_system.features.defense.dto.response.DefenseGraderSheetResponse;
 import com.example.tlu_gpms_system.features.defense.dto.request.CouncilEvaluationRequest;
 import com.example.tlu_gpms_system.features.defense.dto.request.DefenseMinutesRequest;
 import com.example.tlu_gpms_system.features.defense.dto.request.DefenseScoreTrialRequest;
@@ -16,6 +18,9 @@ import java.util.UUID;
  */
 public interface DefenseEvaluationService {
 
+    // Chốt ca bảo vệ (Chủ tịch / Thư ký): khóa phiếu chấm Hội đồng của sinh viên trong ca
+    void finalizeDefenseSession(UUID sessionPublicId);
+
     // Pha 1: danh sách sinh viên của Hội đồng kèm trạng thái phiếu COUNCIL của tôi (màn Chấm điểm)
     CouncilGradingBoardResponse getCouncilGradingBoard(UUID councilPublicId);
 
@@ -30,6 +35,10 @@ public interface DefenseEvaluationService {
 
     // Pha 1b: bảng thử điểm của Chủ tịch / Thư ký (chỉ tính, không lưu)
     DefenseScoreTrialResponse trialScore(UUID defenseAssignmentPublicId, DefenseScoreTrialRequest request);
+
+    // Phiếu đã nộp của 1 người chấm (xác định bằng nhóm + mã giảng viên trên bảng điểm), chỉ đọc, cho Chủ tịch / Thư ký
+    DefenseGraderSheetResponse getGraderSheet(UUID defenseAssignmentPublicId, DefenseScoreGroup group,
+                                              UUID graderPublicId);
 
     // Pha 2: xem biên bản bảo vệ
     DefenseMinutesResponse getDefenseMinutes(UUID defenseAssignmentPublicId);
@@ -54,4 +63,10 @@ public interface DefenseEvaluationService {
      * Bỏ qua nếu đề tài chưa được gán Hội đồng hoặc đã hoàn tất bảo vệ. Không đặt @PreAuthorize (gọi nội bộ).
      */
     void recalculateByTopicId(Long topicId);
+
+    /**
+     * Đề tài đã được Chủ tịch / Thư ký Hoàn tất bảo vệ (DefenseAssignment = COMPLETED) chưa.
+     * Dùng để quyết định sinh viên đã được xem điểm Hội đồng / Tổng kết. Không đặt @PreAuthorize (gọi nội bộ).
+     */
+    boolean isDefenseCompleted(Long topicId);
 }

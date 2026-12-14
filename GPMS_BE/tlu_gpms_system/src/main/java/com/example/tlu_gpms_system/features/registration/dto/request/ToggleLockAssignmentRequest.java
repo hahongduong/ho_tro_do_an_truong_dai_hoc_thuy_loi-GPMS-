@@ -11,7 +11,8 @@ import lombok.experimental.FieldDefaults;
 @Builder
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class ToggleLockAssignmentRequest {
-    @NotNull
+    // Thiếu cờ khóa/mở khóa -> trả INVALID_REQUEST (1006, 400) thay vì VALIDATION_FAIL do không có key
+    @NotNull(message = "INVALID_REQUEST")
     Boolean isLocked;
 }
 

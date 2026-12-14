@@ -8,12 +8,12 @@ import {
 export interface UseSemesterScopeOptions {
   /** Nếu true, khi khởi tạo sẽ chọn học kỳ hiện tại (default true) */
   defaultToCurrent?: boolean
-  /** Cho phép chọn 'all' năm học / học kỳ (default true) */
+  /** Cho phép chọn 'all' năm học / học kỳ (default false — đồng bộ toàn bộ màn TBM theo 1 kỳ cụ thể) */
   allowAll?: boolean
 }
 
 export function useSemesterScope(options: UseSemesterScopeOptions = {}) {
-  const { defaultToCurrent = true, allowAll = true } = options
+  const { defaultToCurrent = true, allowAll = false } = options
   const { data: semesterList, isPending: semestersLoading } = useSemesters()
   const { data: currentSemester, isPending: currentLoading } = useCurrentSemester()
 
@@ -29,13 +29,15 @@ export function useSemesterScope(options: UseSemesterScopeOptions = {}) {
   const [userYear, setUserYear] = useState<string | null>(null)
   const [userSemesterId, setUserSemesterId] = useState<string | null>(null)
 
+  const fallbackSemester = semesters[0]
+
   const selectedYear =
     userYear ??
     (defaultToCurrent && currentSemester?.academicYear
       ? currentSemester.academicYear
       : allowAll
         ? 'all'
-        : '')
+        : (fallbackSemester?.academicYear ?? ''))
 
   const selectedSemesterId =
     userSemesterId ??
@@ -43,7 +45,7 @@ export function useSemesterScope(options: UseSemesterScopeOptions = {}) {
       ? currentSemester.publicId
       : allowAll
         ? 'all'
-        : '')
+        : (fallbackSemester?.publicId ?? ''))
 
   const academicYears = useMemo(() => {
     return Array.from(new Set(semesters.map((s) => s.academicYear).filter(Boolean)))
@@ -68,7 +70,7 @@ export function useSemesterScope(options: UseSemesterScopeOptions = {}) {
       } else if (matchTerms.length > 0) {
         setUserSemesterId(matchTerms[0].publicId)
       } else {
-        setUserSemesterId('all')
+        setUserSemesterId(allowAll ? 'all' : '')
       }
     }
   }

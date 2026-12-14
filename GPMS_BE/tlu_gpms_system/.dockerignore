@@ -1,0 +1,41 @@
+# =====================================================================
+# Những file KHÔNG được gửi vào Docker build context.
+# Mục tiêu: không để secret lọt vào image (image push lên Docker Hub
+# có thể bị người khác pull về và đọc từng file).
+# =====================================================================
+
+# --- Secret / cấu hình riêng từng máy (TUYỆT ĐỐI không vào image) ---
+src/main/resources/application.properties
+src/main/resources/application-*.properties
+src/main/resources/application-*.yml
+!src/main/resources/application-prod.properties
+oauth2GpmsConfig.json
+*.env
+.env*
+.mcp.json
+
+# --- Kết quả build ở máy (jar trong này có thể chứa application.properties) ---
+target/
+
+# --- Git, IDE, công cụ AI ---
+.git
+.gitignore
+.gitattributes
+.idea/
+.vscode/
+*.iml
+.claude/
+.agents/
+CLAUDE.md
+
+# --- Tài liệu, dữ liệu test, script DB (không cần để chạy ứng dụng) ---
+doc/
+db_update/
+DB_UPDATE/
+HELP.md
+Docker.md
+*.md
+
+# --- Docker ---
+Dockerfile
+.dockerignore

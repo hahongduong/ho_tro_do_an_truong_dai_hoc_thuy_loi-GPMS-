@@ -23,8 +23,15 @@ public interface DefenseScheduleGuardService {
 
     /**
      * Đổi ngày thì dời ca bảo vệ chưa hoàn tất theo đúng số ngày, giữ nguyên giờ, rồi kiểm tra mọi ca vẫn nằm trong
-     * khung Hội đồng và mốc tổ chức bảo vệ, không trùng lịch. Vi phạm thì ném lỗi (nơi gọi rollback toàn bộ).
+     * khung Hội đồng, không trùng lịch. Vi phạm thì ném lỗi (nơi gọi rollback toàn bộ).
      * Ca được dời thì báo sinh viên và thành viên Hội đồng.
      */
     void moveSchedules(List<CouncilTimeChange> changes);
+
+    /**
+     * Hội đồng đã đổi phòng (council.location mang giá trị mới): mọi sinh viên chưa bảo vệ xong dùng phòng mới,
+     * kể cả ca đã xếp. Ca đã xếp không được trùng phòng với ca của Hội đồng khác (vi phạm thì ném lỗi, nơi gọi rollback).
+     * Sinh viên có ca đã xếp bị đổi phòng thì được thông báo.
+     */
+    void applyCouncilRoom(DefenseCouncil council);
 }

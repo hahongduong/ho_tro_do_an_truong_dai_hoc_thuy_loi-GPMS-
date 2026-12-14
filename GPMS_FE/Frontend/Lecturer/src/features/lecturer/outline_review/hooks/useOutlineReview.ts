@@ -9,12 +9,12 @@ import { referenceDataQueryOptions } from '@/shared/api'
 import { toast } from '@/shared/components/feedback/toast.store'
 import { semesterService } from '@/shared/services/semester.service'
 import { isApiError } from '@/shared/types'
+import { formatStudentDocumentDownloadName } from '@/shared/utils'
 import {
   computeOutlineDeadlineStatus,
   downloadOutlineFile,
   outlineReviewService,
 } from '../services/outlineReview.service'
-import { getFileNameFromUrl } from '../utils/outlineReview.utils'
 import { useOutlineReviewStore } from '../store/outlineReview.store'
 import type {
   OutlineAdvisorFeedbackRequest,
@@ -351,9 +351,10 @@ export function useOutlineReview() {
       toast.info('Sinh viên chưa đính kèm tệp đề cương.')
       return
     }
-    const fileName = getFileNameFromUrl(
+    const fileName = formatStudentDocumentDownloadName(
+      item.studentName,
+      'outline',
       item.outlineFile,
-      `De-cuong-${item.studentName || 'sinh-vien'}.pdf`,
     )
     void downloadOutlineFile(item.outlineFile, fileName)
   }

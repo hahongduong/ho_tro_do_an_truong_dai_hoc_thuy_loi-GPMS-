@@ -13,7 +13,7 @@ import { useMyInfo } from '@/features/auth'
 import { useCurrentSemester, useSemesters } from '@/features/registration_management'
 import { toast } from '@/shared/components/feedback/toast.store'
 import { Skeleton } from '@/shared/components/ui'
-import { cn, formatDate, formatStudentSubmittedFileName } from '@/shared/utils'
+import { cn, formatDate, formatStudentDocumentDisplayName } from '@/shared/utils'
 import { OnlineOutlineEditorModal } from '../components/OnlineOutlineEditorModal'
 import { SubmitOutlineFileModal } from '../components/SubmitOutlineFileModal'
 import { useMyOutline, useSubmitOutline } from '../hooks/useOutlineManagement'
@@ -26,7 +26,8 @@ import { extractOutlineFileName, isSafeFileUrl } from '../services/outline.servi
 import type { OutlineStatus, SubmitOutlineRequest } from '../types/outline.types'
 import {
   formatOutlineDeadlineName,
-  getOutlineDeadlineBoxDisplay,
+  getOutlineSubmissionDeadlineBoxDisplay,
+  getOutlineSubmissionDeadlineDisplay,
   getOutlineDeadlineDisplay,
   getOutlineSubmitState,
   hasDistinctTopicDeadline,
@@ -199,6 +200,7 @@ export default function StudentOutlinePage() {
     !isTopicLoading &&
     !isTopicError &&
     hasTopic &&
+    !isDisqualified &&
     !isTopicLockedStatus &&
     !hasPendingRequest &&
     (isInitial || isChange)
@@ -295,10 +297,10 @@ export default function StudentOutlinePage() {
   const outlineSubmitState = getOutlineSubmitState(outlineData)
   const outlineDeadlineDisplay = outlineData
     ? outlineSubmitState.deadlineDisplay
-    : getOutlineDeadlineDisplay(deadlineSource, {
+    : getOutlineSubmissionDeadlineDisplay(deadlineSource, {
       fallbackName: 'Thời hạn nộp đề cương',
     })
-  const outlineDeadlineBox = getOutlineDeadlineBoxDisplay(deadlineSource)
+  const outlineDeadlineBox = getOutlineSubmissionDeadlineBoxDisplay(deadlineSource)
   const showAdditionalTopicDeadline =
     !isTopicLoading &&
     !isTopicError &&
@@ -552,20 +554,6 @@ export default function StudentOutlinePage() {
               <div className="rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-700">
                 Không tải được thông tin đề tài từ máy chủ. Vui lòng thử lại sau.
               </div>
-            ) : isDisqualified ? (
-              <div
-                role="alert"
-                className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-1"
-              >
-                <p className="font-bold flex items-center gap-1.5">
-                  <AlertTriangle size={14} className="text-rose-600 shrink-0" />
-                  <span>Đề tài đã bị đình chỉ (DISQUALIFIED)</span>
-                </p>
-                <p className="text-[11px] text-rose-700">
-                  Bạn đã bị dừng thực hiện đồ án trong học kỳ này. Lý do:{' '}
-                  {disqualificationReason || 'Không xác định'}
-                </p>
-              </div>
             ) : !hasTopic ? (
               <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
                 Bạn chưa nằm trong danh sách sinh viên thực hiện đồ án của học kỳ này.
@@ -579,6 +567,7 @@ export default function StudentOutlinePage() {
                   value={topic}
                   aria-invalid={Boolean(topicValidationError)}
                   disabled={
+                    isDisqualified ||
                     hasPendingRequest ||
                     isMutating ||
                     isTopicLockedStatus ||
@@ -616,7 +605,7 @@ export default function StudentOutlinePage() {
                   </p>
                 )}
 
-                {isBlockedByDeadline && deadlineDisplay.lockedReason && (
+                {!isDisqualified && isBlockedByDeadline && deadlineDisplay.lockedReason && (
                   <p className="text-xs font-medium text-rose-700">
                     {deadlineDisplay.lockedReason}
                   </p>
@@ -719,6 +708,7 @@ export default function StudentOutlinePage() {
                     Chỉ có thể chốt tên hoặc nộp đề cương trong học kỳ hiện tại.
                   </p>
                 ) : (
+                  !isDisqualified &&
                   !isOutlineLoading &&
                   !isOutlineError &&
                   !outlineSubmitState.canSubmit &&
@@ -766,35 +756,6 @@ export default function StudentOutlinePage() {
           </div>
         </div>
 
-        {!isOutlineLoading &&
-          !isOutlineError &&
-          (outlineData?.reviewFeedback || outlineData?.advisorFeedback) && (
-            <div className="px-5 py-3 bg-slate-50/60 border-b border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-              {outlineData.reviewFeedback && (
-                <div className="rounded-lg bg-white border border-slate-200/80 p-3 space-y-1">
-                  <div className="font-semibold text-slate-700">
-                    Nhận xét của GV thẩm định
-                    {outlineData.reviewerName ? ` (${outlineData.reviewerName})` : ''}:
-                  </div>
-                  <p className="text-slate-600 leading-relaxed wrap-break-word">
-                    {outlineData.reviewFeedback}
-                  </p>
-                </div>
-              )}
-              {outlineData.advisorFeedback && (
-                <div className="rounded-lg bg-white border border-slate-200/80 p-3 space-y-1">
-                  <div className="font-semibold text-slate-700">
-                    Nhận xét của GVHD
-                    {outlineData.lecturerName ? ` (${outlineData.lecturerName})` : ''}:
-                  </div>
-                  <p className="text-slate-600 leading-relaxed wrap-break-word">
-                    {outlineData.advisorFeedback}
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs sm:text-[13px] text-slate-600 border-collapse">
             <thead className="bg-slate-50/70 text-[12px] font-bold text-slate-700 border-b border-slate-100">
@@ -835,8 +796,9 @@ export default function StudentOutlinePage() {
               ) : (
                 outlineHistories.map((row) => {
                   const canOpenFile = isSafeFileUrl(row.outlineHistoryFile)
-                  const displayFileName = formatStudentSubmittedFileName(
+                  const displayFileName = formatStudentDocumentDisplayName(
                     studentMeta.name,
+                    'outline',
                     extractOutlineFileName(row.outlineHistoryFile),
                   )
                   const rowAdvisorFeedback = row.advisorFeedback?.trim() || null

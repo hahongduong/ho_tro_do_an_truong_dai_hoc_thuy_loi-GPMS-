@@ -1,5 +1,7 @@
 package com.example.tlu_gpms_system.features.outline.service.impl;
 
+import com.example.tlu_gpms_system.common.utils.mail.NotificationMailSender;
+import com.example.tlu_gpms_system.features.notification.service.NotificationService;
 import com.example.tlu_gpms_system.common.enums.ActiveStatus;
 import com.example.tlu_gpms_system.common.enums.Role;
 import com.example.tlu_gpms_system.configuration.exception.AppException;
@@ -68,6 +70,8 @@ class CommentingAssignmentServiceImplTest {
     @Mock CommentingLecturerMapping commentingLecturerMapping;
     @Mock MajorScopeResolver majorScopeResolver;
     @Mock AccountRoleService accountRoleService;
+    @Mock NotificationService notificationService;
+    @Mock NotificationMailSender notificationMailSender;
     @InjectMocks CommentingAssignmentServiceImpl service;
 
     private Semester semester;
@@ -1070,5 +1074,110 @@ class CommentingAssignmentServiceImplTest {
         ArgumentCaptor<List<ThesisOutline>> captor = ArgumentCaptor.forClass(List.class);
         verify(thesisOutlineRepository).saveAll(captor.capture());
         return new ArrayList<>(captor.getValue());
+    }
+
+    // ===================== Bổ sung độ bao phủ =====================
+
+    // distributeCommentingLecturersEqually(AutoAssignCommentingLecturerRequest request)
+    @Test
+    @UnitTestCase(id = "UTC051", method = "distributeCommentingLecturersEqually", type = Type.NORMAL,
+            precondition = "The current user's major scope cannot be read and the outline statistics cannot be loaded. Lecturer Trần Thị Bình belongs to major 10 (SE) and has no outline under review; lecturer Lê Minh Cường belongs to major 20 (IS) and has 1 outline under review. Student 1 (supervised by Nguyễn Văn An) has no commenting lecturer",
+            input = "request = {semesterId: Học kỳ 1 năm học 2025-2026, departmentId: \"20\", preview: true}",
+            returns = "Both errors are ignored (scope treated as all majors). The student is assigned to lecturer Lê Minh Cường, because the requested department is matched by the major identifier 20")
+    void UTC051_distribute_departmentByMajorId_scopeAndStatisticsFail_chooseLecturerInDepartment() {
+        stubSemester();
+        stubStudentDto();
+        Teacher binhSe = teacher(2L, "Trần Thị", "Bình", major(10L, "SE"));
+        Teacher cuongIs = teacher(3L, "Lê Minh", "Cường", major(20L, "IS"));
+        ThesisTopic t1 = topic(1L, an);
+        ThesisTopic t2 = topic(2L, binhSe);
+        ThesisTopic t3 = withReviewer(topic(3L, cuongIs), cuongIs);
+        given(advisorService.getActiveSemesterAdvisors(10L)).willReturn(List.of(advisor(binhSe), advisor(cuongIs)));
+        given(thesisTopicRepository.findAllWithAllDetailsBySemesterId(10L)).willReturn(List.of(t1, t2, t3));
+        given(thesisTopicRepository.findUnassignedTopicsBySemesterId(10L)).willReturn(List.of(t1));
+        given(thesisOutlineRepository.countCommentingStudentsByLecturer(10L)).willThrow(new RuntimeException("db down"));
+        given(majorScopeResolver.current()).willThrow(new RuntimeException("no authentication"));
+
+        List<StudentAssignmentResponseDTO> result =
+                service.distributeCommentingLecturersEqually(autoRequest(SEMESTER_KEY, "20", true));
+
+        assertThat(result).extracting(StudentAssignmentResponseDTO::getCommentingLecturerId).containsExactly(3L);
+        verify(thesisOutlineRepository, never()).saveAll(any());
+    }
+
+    // distributeCommentingLecturersEqually(AutoAssignCommentingLecturerRequest request)
+    @Test
+    @UnitTestCase(id = "UTC052", method = "distributeCommentingLecturersEqually", type = Type.NORMAL,
+            precondition = "Administrator performs the assignment (all majors). Lecturer Trần Thị Bình belongs to major SE and has 1 outline under review; lecturer Lê Minh Cường belongs to major IS and has no outline under review. Student 1 (supervised by Nguyễn Văn An) has no commenting lecturer",
+            input = "request = {semesterId: Học kỳ 1 năm học 2025-2026, departmentId: public identifier of major SE, preview: true}",
+            returns = "The student is assigned to lecturer Trần Thị Bình, because the requested department is matched by the major public identifier, even though she has more outlines")
+    void UTC052_distribute_departmentByMajorPublicId_chooseLecturerInDepartment() {
+        stubSemester();
+        stubStudentDto();
+        Major se = major(10L, "SE");
+        se.setPublicId(UUID.fromString("10101010-1010-1010-1010-101010101010"));
+        Teacher binhSe = teacher(2L, "Trần Thị", "Bình", se);
+        Teacher cuongIs = teacher(3L, "Lê Minh", "Cường", major(20L, "IS"));
+        ThesisTopic t1 = topic(1L, an);
+        ThesisTopic t2 = withReviewer(topic(2L, binhSe), binhSe);
+        ThesisTopic t3 = topic(3L, cuongIs);
+        given(advisorService.getActiveSemesterAdvisors(10L)).willReturn(List.of(advisor(binhSe), advisor(cuongIs)));
+        given(thesisTopicRepository.findAllWithAllDetailsBySemesterId(10L)).willReturn(List.of(t1, t2, t3));
+        given(thesisTopicRepository.findUnassignedTopicsBySemesterId(10L)).willReturn(List.of(t1));
+
+        List<StudentAssignmentResponseDTO> result = service.distributeCommentingLecturersEqually(
+                autoRequest(SEMESTER_KEY, "10101010-1010-1010-1010-101010101010", true));
+
+        assertThat(result).extracting(StudentAssignmentResponseDTO::getCommentingLecturerId).containsExactly(2L);
+    }
+
+    // distributeCommentingLecturersEqually(AutoAssignCommentingLecturerRequest request)
+    @Test
+    @UnitTestCase(id = "UTC053", method = "distributeCommentingLecturersEqually", type = Type.NORMAL,
+            precondition = "Lecturers Nguyễn Văn An and Trần Thị Bình are eligible (both supervise students). Students 1 and 2 (both supervised by Nguyễn Văn An) are waiting for redistribution; their outlines still record Lê Minh Cường as commenting lecturer. Lê Minh Cường has no other outline in an unfinished semester",
+            input = "request = {semesterId: Học kỳ 1 năm học 2025-2026, departmentId: null, preview: false}",
+            returns = "Both outlines are reassigned to Trần Thị Bình and saved. Trần Thị Bình receives the commenting lecturer role once; the role of Lê Minh Cường is checked and revoked only once")
+    void UTC053_distribute_replaceSameOldReviewerTwice_revokeOnce() {
+        stubSemester();
+        stubStudentDto();
+        ThesisTopic t1 = withReviewer(topic(1L, an), cuong);
+        ThesisTopic t2 = withReviewer(topic(2L, an), cuong);
+        ThesisTopic t4 = topic(4L, binh);
+        given(advisorService.getActiveSemesterAdvisors(10L)).willReturn(List.of(advisor(an), advisor(binh)));
+        given(thesisTopicRepository.findAllWithAllDetailsBySemesterId(10L)).willReturn(List.of(t1, t2, t4));
+        given(thesisTopicRepository.findUnassignedTopicsBySemesterId(10L)).willReturn(List.of(t1, t2));
+
+        List<StudentAssignmentResponseDTO> result =
+                service.distributeCommentingLecturersEqually(autoRequest(SEMESTER_KEY, null, false));
+
+        assertThat(result).extracting(StudentAssignmentResponseDTO::getCommentingLecturerId).containsExactly(2L, 2L);
+        assertThat(captureSavedOutlines()).extracting(ThesisOutline::getReviewer).containsExactly(binh, binh);
+        verify(accountRoleService).grantRole(eq(102L), eq(Role.COMMENTING_LECTURER));
+        verify(thesisOutlineRepository).existsActiveByReviewerId(eq(3L), any());
+        verify(accountRoleService).revokeRole(eq(103L), eq(Role.COMMENTING_LECTURER));
+    }
+
+    // distributeCommentingLecturersEqually(AutoAssignCommentingLecturerRequest request)
+    @Test
+    @UnitTestCase(id = "UTC054", method = "distributeCommentingLecturersEqually", type = Type.BOUNDARY,
+            precondition = "Lecturers Nguyễn Văn An and Trần Thị Bình are eligible (both supervise students). Student 1 (supervised by Nguyễn Văn An) is waiting for redistribution; the outline still records lecturer Lê Minh Cường, whose login account no longer exists",
+            input = "request = {semesterId: Học kỳ 1 năm học 2025-2026, departmentId: null, preview: false}",
+            returns = "The outline is reassigned to Trần Thị Bình and saved; Trần Thị Bình receives the commenting lecturer role. No role check or revoke is done for Lê Minh Cường because he has no account")
+    void UTC054_distribute_replacedReviewerWithoutAccount_skipRevoke() {
+        stubSemester();
+        stubStudentDto();
+        Teacher cuongNoAccount = Teacher.builder().id(3L).build();
+        ThesisTopic t1 = withReviewer(topic(1L, an), cuongNoAccount);
+        ThesisTopic t4 = topic(4L, binh);
+        given(advisorService.getActiveSemesterAdvisors(10L)).willReturn(List.of(advisor(an), advisor(binh)));
+        given(thesisTopicRepository.findAllWithAllDetailsBySemesterId(10L)).willReturn(List.of(t1, t4));
+        given(thesisTopicRepository.findUnassignedTopicsBySemesterId(10L)).willReturn(List.of(t1));
+
+        service.distributeCommentingLecturersEqually(autoRequest(SEMESTER_KEY, null, false));
+
+        assertThat(t1.getOutline().getReviewer()).isSameAs(binh);
+        verify(accountRoleService).grantRole(eq(102L), eq(Role.COMMENTING_LECTURER));
+        verify(thesisOutlineRepository, never()).existsActiveByReviewerId(any(), any());
+        verify(accountRoleService, never()).revokeRole(any(), any());
     }
 }

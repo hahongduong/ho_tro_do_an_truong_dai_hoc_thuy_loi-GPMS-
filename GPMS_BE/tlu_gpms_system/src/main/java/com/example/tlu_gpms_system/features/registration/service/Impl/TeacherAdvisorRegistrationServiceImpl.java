@@ -1,6 +1,7 @@
 package com.example.tlu_gpms_system.features.registration.service.impl;
 
 import com.example.tlu_gpms_system.common.enums.SemesterStatus;
+import com.example.tlu_gpms_system.common.utils.mail.impl.SendGridMailService;
 import com.example.tlu_gpms_system.configuration.exception.AppException;
 import com.example.tlu_gpms_system.configuration.exception.ErrorCode;
 import com.example.tlu_gpms_system.common.enums.ActiveStatus;
@@ -31,11 +32,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -55,6 +60,10 @@ public class TeacherAdvisorRegistrationServiceImpl
     private final SemesterService semesterService;
     private final ThesisTopicService thesisTopicService;
     private final AdvisorAssignmentLockService advisorAssignmentLockService;
+    private final SendGridMailService sendGridMailService;
+
+    private static final String REGISTRATION_RESULT_MAIL_TITLE =
+            "[TLU GPMS] Thông báo kết quả đơn đăng ký giảng viên hướng dẫn";
 
     // Các trạng thái đang chiếm quota.
     private static final List<RegistrationStatus> OCCUPYING_STATUSES =
@@ -341,6 +350,7 @@ public class TeacherAdvisorRegistrationServiceImpl
                 + " chấp thuận sơ bộ và đang chờ Trưởng bộ môn phê duyệt chính thức."
                 : "Đơn đăng ký giảng viên hướng dẫn của bạn đã được giảng viên chấp thuận sơ bộ và đang chờ Trưởng bộ môn phê duyệt chính thức.";
         notificationService.pushNotification(message, studentAccount);
+        sendReviewResultMailToStudent(saved, studentAccount, message);
 
         // Bước 10: Nếu giảng viên vừa đủ chỉ tiêu sau khi duyệt, tự động từ chối các đơn PENDING còn lại và gửi thông báo.
         if (isFullAfterApprove) {
@@ -404,6 +414,7 @@ public class TeacherAdvisorRegistrationServiceImpl
                 + "Vui lòng kiểm tra thông tin đơn đăng ký.";
 
         notificationService.pushNotification(message, studentAccount);
+        sendReviewResultMailToStudent(saved, studentAccount, buildRejectMailMessage(teacher, message));
 
         // Bước 9: Trả kết quả.
         return mapper.toResponse(saved);
@@ -438,8 +449,8 @@ public class TeacherAdvisorRegistrationServiceImpl
         LocalDateTime now = LocalDateTime.now();
 
         boolean isDeadlineOpen = deadlineOptional
-                .filter(d -> d.getStartDate() != null && d.getEndDate() != null)
-                .map(d -> !now.isBefore(d.getStartDate()) && !now.isAfter(d.getEndDate()))
+                .filter(d -> d.getStartDate() != null)
+                .map(d -> d.isOpenAt(now))
                 .orElseGet(() -> deadlineCheckService.isDangKyGvhdOpen(registration.getSemester()));
 
         if (!isDeadlineOpen) {
@@ -478,15 +489,14 @@ public class TeacherAdvisorRegistrationServiceImpl
         LocalDateTime now = LocalDateTime.now();
 
         // 4. Xác định trạng thái deadline
-        boolean isActive = selectedDeadline.getStartDate() != null
-                && selectedDeadline.getEndDate() != null;
+        boolean isActive = selectedDeadline.getStartDate() != null;
         String status;
 
         if (!isActive) {
             status = "INACTIVE";
         } else if (now.isBefore(selectedDeadline.getStartDate())) {
             status = "NOT_STARTED";
-        } else if (now.isAfter(selectedDeadline.getEndDate())) {
+        } else if (selectedDeadline.isEndedAt(now)) {
             status = "CLOSED";
         } else {
             status = "OPEN";
@@ -526,8 +536,7 @@ public class TeacherAdvisorRegistrationServiceImpl
                     deadlineCheckService.getDangKyGvhdDeadline(semester.getId());
 
             boolean isExpired = deadlineOptional
-                    .filter(d -> d.getStartDate() != null && d.getEndDate() != null)
-                    .map(d -> now.isAfter(d.getEndDate()))
+                    .map(d -> d.isEndedAt(now))
                     .orElse(false);
 
             if (!isExpired) {
@@ -589,6 +598,14 @@ public class TeacherAdvisorRegistrationServiceImpl
                 : "Đơn đăng ký giảng viên hướng dẫn của bạn đã bị từ chối tự động do giảng viên đã đủ chỉ tiêu hướng dẫn trong học kỳ.";
 
         autoRejectRegistrations(remainingPending, processedAt, reg -> message);
+
+        List<String> recipientEmails = remainingPending.stream()
+                .filter(reg -> reg.getStudent() != null && reg.getStudent().getAccount() != null)
+                .map(reg -> reg.getStudent().getAccount().getEmail())
+                .filter(StringUtils::hasText)
+                .distinct()
+                .toList();
+        sendMailAfterCommit(REGISTRATION_RESULT_MAIL_TITLE, message, recipientEmails);
     }
 
     private void autoRejectRegistrations(
@@ -619,13 +636,81 @@ public class TeacherAdvisorRegistrationServiceImpl
         }
     }
 
-    private String formatTeacherName(Teacher teacher) {
-        if (teacher == null || teacher.getAccount() == null) {
+    private String buildRejectMailMessage(Teacher teacher, String fallbackMessage) {
+        String teacherName = formatTeacherName(teacher);
+        if (teacherName == null) {
+            return fallbackMessage;
+        }
+        return "Đơn đăng ký giảng viên hướng dẫn gửi tới " + teacherName
+                + " đã bị từ chối. Vui lòng kiểm tra thông tin đơn đăng ký trên hệ thống.";
+    }
+
+    private void sendReviewResultMailToStudent(
+            AdvisorRegistration registration,
+            Account studentAccount,
+            String resultMessage
+    ) {
+        if (studentAccount == null || !StringUtils.hasText(studentAccount.getEmail())) {
+            return;
+        }
+
+        String studentName = formatAccountName(studentAccount);
+        StringBuilder content = new StringBuilder();
+        content.append(studentName != null ? "Xin chào " + studentName + ",\n\n" : "Xin chào,\n\n");
+        content.append(resultMessage).append("\n");
+        if (registration != null) {
+            if (registration.getSemester() != null && StringUtils.hasText(registration.getSemester().getName())) {
+                content.append("Học kỳ: ").append(registration.getSemester().getName()).append("\n");
+            }
+            if (StringUtils.hasText(registration.getTopicName())) {
+                content.append("Tên đề tài dự kiến: ").append(registration.getTopicName()).append("\n");
+            }
+        }
+        content.append("\nVui lòng đăng nhập hệ thống TLU GPMS để xem chi tiết.");
+
+        sendMailAfterCommit(REGISTRATION_RESULT_MAIL_TITLE, content.toString(), List.of(studentAccount.getEmail()));
+    }
+
+    private void sendMailAfterCommit(String title, String content, List<String> recipientEmails) {
+        if (sendGridMailService == null || recipientEmails == null || recipientEmails.isEmpty()) {
+            return;
+        }
+
+        Runnable sendMail = () -> CompletableFuture.runAsync(() -> {
+            try {
+                sendGridMailService.sendBulk(title, content, recipientEmails);
+            } catch (Exception e) {
+                log.error("Gửi mail thông báo kết quả đơn đăng ký GVHD cho {} người nhận thất bại: {}",
+                        recipientEmails.size(), e.getMessage());
+            }
+        });
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendMail.run();
+                }
+            });
+        } else {
+            sendMail.run();
+        }
+    }
+
+    private String formatAccountName(Account account) {
+        if (account == null) {
             return null;
         }
-        String first = teacher.getAccount().getFirstName() == null ? "" : teacher.getAccount().getFirstName().trim();
-        String last = teacher.getAccount().getLastName() == null ? "" : teacher.getAccount().getLastName().trim();
+        String first = account.getFirstName() == null ? "" : account.getFirstName().trim();
+        String last = account.getLastName() == null ? "" : account.getLastName().trim();
         String fullName = (first + " " + last).trim();
         return fullName.isEmpty() ? null : fullName;
+    }
+
+    private String formatTeacherName(Teacher teacher) {
+        if (teacher == null) {
+            return null;
+        }
+        return formatAccountName(teacher.getAccount());
     }
 }

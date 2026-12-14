@@ -1,17 +1,21 @@
 import { useRef } from "react";
+import { LecturerSectionTabs } from '@/features/lecturer/layouts';
 import {
   ChevronLeft,
   ChevronRight,
   Clock,
   Download,
-  Eye,
   Inbox,
   MessageSquare,
   Search,
   UserCheck,
 } from "lucide-react";
 import { Button, Input, Select, Skeleton } from "@/shared/components/ui";
-import { formatDate, parseDate } from "@/shared/utils";
+import {
+  formatDate,
+  formatStudentDocumentDisplayName,
+  parseDate,
+} from "@/shared/utils";
 import { OutlineClassroomPreviewModal } from "../components/OutlineClassroomPreviewModal";
 import {
   ApproveOutlineModal,
@@ -26,8 +30,6 @@ import type {
   ThesisOutlineResponse,
 } from "../types/outlineReview.types";
 import {
-  getFileNameFromUrl,
-  toOutlineDisplayFileName,
   getOutlineStatusBadgeClass,
   getOutlineStatusLabel,
 } from "../utils/outlineReview.utils";
@@ -130,6 +132,17 @@ export default function OutlineReviewPage() {
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
+  const showStatusCol = tabStatus !== "UNSUBMITTED" && tabStatus !== "PENDING";
+  const showActionCol =
+    tabStatus !== "UNSUBMITTED" &&
+    !(
+      activeRole === "reviewer" &&
+      (tabStatus === "APPROVED" ||
+        tabStatus === "REQUEST_CHANGES" ||
+        tabStatus === "REJECTED")
+    );
+  const tableColSpan = 4 + (showStatusCol ? 1 : 0) + (showActionCol ? 1 : 0);
+
   const handlePageChange = (nextPage: number) => {
     setCurrentPage(nextPage);
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
@@ -143,7 +156,7 @@ export default function OutlineReviewPage() {
   }> = [
       {
         status: "PENDING",
-        label: "Chờ duyệt",
+        label: "Chưa duyệt",
         count: counts.pending,
         badgeClass: "bg-amber-100 text-amber-800",
       },
@@ -181,23 +194,23 @@ export default function OutlineReviewPage() {
 
   return (
     <div
-      className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden flex-1 min-h-0 flex flex-col select-none"
+      className="flex-1 min-h-0 flex flex-col gap-3 select-none"
       style={{
         fontFamily:
           '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       }}
     >
-      {/* 1. Hàng trên: Năm học, Học kỳ, Tab vai trò GVHD / GVNX & Hạn review */}
-      <div className="shrink-0 border-b border-slate-200/80 px-5 py-2.5 bg-slate-50/70 flex items-center justify-between gap-3 flex-wrap">
+      {/* 1. Hàng trên: Năm học, Học kỳ, Tab vai trò GVHD / GVNX & Hạn review (đặt trực tiếp trên nền trang giống TBM) */}
+      <div className="shrink-0 flex items-center justify-between gap-3 flex-wrap">
         <div className="flex flex-wrap items-center gap-3 lg:gap-4">
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <Select
               aria-label="Chọn năm học"
-              containerClassName="w-[140px]"
+              containerClassName="w-auto"
               value={selectedSemester?.academicYear ?? ""}
               onChange={(e) => handleAcademicYearChange(e.target.value)}
               disabled={semestersLoading || academicYears.length === 0}
-              className="h-10 border-slate-200 text-sm font-semibold text-slate-800"
+              className="h-9 rounded-lg border-slate-300 bg-white pl-3 pr-8 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100 shadow-none"
             >
               {academicYears.length === 0 ? (
                 <option value="">Chưa có năm học</option>
@@ -212,7 +225,7 @@ export default function OutlineReviewPage() {
 
             <Select
               aria-label="Chọn học kỳ"
-              containerClassName="w-[140px]"
+              containerClassName="w-auto"
               value={selectedSemesterId}
               onChange={(e) => {
                 setSelectedSemesterId(e.target.value);
@@ -222,7 +235,7 @@ export default function OutlineReviewPage() {
                 semestersLoading ||
                 (termsOfYear.length === 0 && semesters.length === 0)
               }
-              className="h-10 border-slate-200 text-sm font-semibold text-slate-800"
+              className="h-9 rounded-lg border-slate-300 bg-white pl-3 pr-8 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100 shadow-none"
             >
               {(selectedSemester?.academicYear ? termsOfYear : semesters).map(
                 (sem) => (
@@ -232,13 +245,16 @@ export default function OutlineReviewPage() {
                 ),
               )}
             </Select>
+
+            {/* Tab chuyển giữa các màn hình cùng nhóm menu */}
+            <LecturerSectionTabs />
           </div>
 
-          {/* Vạch ngăn cách trực quan trên màn hình từ sm trở lên */}
-          <div className="hidden sm:block h-6 w-px bg-slate-200" />
-
-          {/* Cụm Tab Vai trò chính: GVHD / GVNX */}
-          <div className="flex items-center gap-2.5" id="roleTabs">
+          {/* Cụm Tab Vai trò chính: GVHD / GVNX (đồng bộ style thanh tab bên dưới) */}
+          <div
+            className="inline-flex min-w-max shrink-0 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-100 p-1"
+            id="roleTabs"
+          >
             <button
               type="button"
               data-role="guide"
@@ -246,19 +262,19 @@ export default function OutlineReviewPage() {
                 setActiveRole("guide");
                 setCurrentPage(1);
               }}
-              className={`role-tab px-4 py-2 rounded-xl text-[13.5px] transition flex items-center gap-2 cursor-pointer ${activeRole === "guide"
-                ? "active font-bold bg-white text-[#1565C0] shadow-2xs border border-blue-200"
-                : "font-semibold bg-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-200/50 border border-transparent"
+              className={`role-tab flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-4 py-1.5 text-[13px] transition-all ${activeRole === "guide"
+                ? "active bg-white font-bold text-[#1565C0] shadow-xs ring-1 ring-blue-200/80"
+                : "bg-slate-200/85 font-medium text-slate-600 hover:bg-slate-300/75 hover:text-slate-900"
                 }`}
             >
               <UserCheck
-                className={`w-4 h-4 ${activeRole === "guide" ? "text-[#1565C0]" : "text-slate-400"}`}
+                className={`w-4 h-4 ${activeRole === "guide" ? "text-[#1565C0]" : "text-slate-500"}`}
               />
               <span>Sinh viên hướng dẫn</span>
               <span
-                className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${activeRole === "guide"
-                  ? "bg-blue-100 text-blue-800"
-                  : "bg-slate-200 text-slate-700"
+                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${activeRole === "guide"
+                  ? "bg-[#E3F2FD] text-[#1565C0]"
+                  : "bg-slate-300/80 text-slate-600"
                   }`}
                 id="roleCountGuide"
               >
@@ -273,19 +289,19 @@ export default function OutlineReviewPage() {
                 setActiveRole("reviewer");
                 setCurrentPage(1);
               }}
-              className={`role-tab px-4 py-2 rounded-xl text-[13.5px] transition flex items-center gap-2 cursor-pointer ${activeRole === "reviewer"
-                ? "active font-bold bg-white text-[#1565C0] shadow-2xs border border-blue-200"
-                : "font-semibold bg-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-200/50 border border-transparent"
+              className={`role-tab flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-4 py-1.5 text-[13px] transition-all ${activeRole === "reviewer"
+                ? "active bg-white font-bold text-[#1565C0] shadow-xs ring-1 ring-blue-200/80"
+                : "bg-slate-200/85 font-medium text-slate-600 hover:bg-slate-300/75 hover:text-slate-900"
                 }`}
             >
               <MessageSquare
-                className={`w-4 h-4 ${activeRole === "reviewer" ? "text-[#1565C0]" : "text-slate-400"}`}
+                className={`w-4 h-4 ${activeRole === "reviewer" ? "text-[#1565C0]" : "text-slate-500"}`}
               />
               <span>Sinh viên phân công nhận xét</span>
               <span
-                className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${activeRole === "reviewer"
-                  ? "bg-blue-100 text-blue-800"
-                  : "bg-slate-200 text-slate-700"
+                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${activeRole === "reviewer"
+                  ? "bg-[#E3F2FD] text-[#1565C0]"
+                  : "bg-slate-300/80 text-slate-600"
                   }`}
                 id="roleCountReviewer"
               >
@@ -297,7 +313,7 @@ export default function OutlineReviewPage() {
 
         {/* Hạn review lấy động từ BE (SV_CHINH_SUA_NOP_LAI_DE_CUONG) */}
         <div
-          className={`flex min-h-10 shrink-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-[12px] font-semibold ${deadlineInfo.status === "CLOSED"
+          className={`flex min-h-9 shrink-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5 text-[12px] font-semibold ${deadlineInfo.status === "CLOSED"
             ? "border-red-200 bg-red-50 text-red-700"
             : "border-amber-200 bg-amber-50 text-amber-800"
             }`}
@@ -307,15 +323,16 @@ export default function OutlineReviewPage() {
 
           {deadlineLoading ? (
             <Skeleton className="h-4 w-32 bg-amber-200/70" />
-          ) : !deadlineInfo.endDate ||
-            deadlineInfo.status === "NOT_CONFIGURED" ? (
+          ) : deadlineInfo.status === "NOT_CONFIGURED" ? (
             <span>Hạn review: Chưa có</span>
           ) : (
             <>
               <span>
                 Hạn review:{" "}
                 <span className="font-bold">
-                  {formatDate(deadlineInfo.endDate, "short")}
+                  {deadlineInfo.endDate
+                    ? formatDate(deadlineInfo.endDate, "short")
+                    : "Chưa có hạn cuối"}
                 </span>
               </span>
               <span
@@ -331,10 +348,10 @@ export default function OutlineReviewPage() {
       </div>
 
       {/* 2. Toolbar: Tabs trạng thái + Tìm kiếm */}
-      <div className="shrink-0 border-b border-slate-200/80 px-5 py-3 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3.5 bg-white">
-        {/* Tabs trạng thái (giống trang duyệt GVHD) */}
+      <div className="shrink-0 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+        {/* Tabs trạng thái (đồng bộ chuẩn TBM) */}
         <div
-          className="inline-flex min-w-max shrink-0 items-center gap-1.5 overflow-x-auto rounded-xl border border-slate-200/80 bg-slate-100/90 p-1"
+          className="inline-flex min-w-max shrink-0 items-center gap-1.5 overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-100 p-1"
           id="statusTabs"
         >
           {statusTabs.map((tab) => {
@@ -349,18 +366,18 @@ export default function OutlineReviewPage() {
                   setTabStatus(tab.status);
                   setCurrentPage(1);
                 }}
-                className={`flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-[13px] transition-all ${isActive
-                  ? "bg-blue-600 font-bold text-white shadow-sm"
-                  : "font-medium text-slate-700 hover:bg-white hover:text-blue-700"
+                className={`flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-4 py-1.5 text-[13px] transition-all ${isActive
+                  ? "bg-white font-bold text-[#1565C0] shadow-xs ring-1 ring-blue-200/80"
+                  : "bg-slate-200/85 font-medium text-slate-600 hover:bg-slate-300/75 hover:text-slate-900"
                   }`}
               >
                 <span>{tab.label}</span>
                 <span
-                  className={`rounded-full px-2 py-0.5 text-[11px] ${isActive
-                    ? "bg-white font-bold text-blue-700"
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${isActive
+                    ? "bg-[#E3F2FD] text-[#1565C0]"
                     : tab.status === "PENDING" && tab.count > 0
-                      ? "bg-amber-100 font-semibold text-amber-800"
-                      : "bg-slate-200/80 font-semibold text-slate-700"
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-slate-300/80 text-slate-600"
                     }`}
                 >
                   {tab.count}
@@ -373,7 +390,7 @@ export default function OutlineReviewPage() {
         {/* Ô tìm kiếm sinh viên, đề tài */}
         <div className="relative min-w-[200px] flex-1">
           <Search
-            size={18}
+            size={16}
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
           />
           <Input
@@ -385,12 +402,13 @@ export default function OutlineReviewPage() {
               setCurrentPage(1);
             }}
             placeholder="Tìm theo mã sinh viên, tên hoặc đề tài..."
-            className="h-10 bg-slate-50 pl-10 pr-4 text-[13px] text-slate-700 placeholder:text-[13px] focus-visible:bg-white"
+            className="h-9 rounded-lg border-slate-300 bg-white pl-9 pr-3 text-[13px] text-slate-800 placeholder:text-[13px] shadow-none focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100"
           />
         </div>
       </div>
 
       {/* 3. Table Duyệt đề cương */}
+      <div className="bg-white border border-slate-200/90 rounded-xl shadow-xs overflow-hidden flex-1 min-h-0 flex flex-col">
       <div
         id="tableScrollContainer"
         ref={scrollContainerRef}
@@ -398,30 +416,34 @@ export default function OutlineReviewPage() {
       >
         {/* table-fixed: độ rộng cột cố định, header 2 tab (hướng dẫn / nhận xét) luôn thẳng hàng như nhau */}
         <table className="w-full min-w-[1000px] table-fixed border-collapse text-left">
-          <thead className="sticky top-0 z-10 bg-slate-50">
-            <tr className="border-b border-slate-200 text-[11.5px] font-bold uppercase tracking-wider whitespace-nowrap text-slate-500">
+          <thead className="sticky top-0 z-10 bg-slate-100">
+            <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap text-slate-700">
               <th className="px-4 py-4 font-bold w-14 text-center">STT</th>
               <th className="px-5 py-4 font-bold w-[190px]">Sinh viên</th>
               <th className="px-5 py-4 font-bold">Đề tài</th>
               <th className="py-4 pl-3 pr-5 font-bold w-[260px]">
                 File đề cương &amp; thời gian nộp
               </th>
-              <th className="px-5 py-4 font-bold w-[200px]">Trạng thái</th>
-              <th className="px-3 py-4 font-bold w-[200px] text-center">Thao tác</th>
+              {showStatusCol && (
+                <th className="px-5 py-4 font-bold w-[200px]">Trạng thái</th>
+              )}
+              {showActionCol && (
+                <th className="px-5 py-4 font-bold w-[200px] text-left">Thao tác</th>
+              )}
             </tr>
           </thead>
           <tbody id="tableBody" className="divide-y divide-slate-100 bg-white">
             {isLoading ? (
               Array.from({ length: 5 }).map((_, i) => (
                 <tr key={i}>
-                  <td colSpan={6} className="px-5 py-4">
+                  <td colSpan={tableColSpan} className="px-5 py-4">
                     <Skeleton className="h-6 w-full" />
                   </td>
                 </tr>
               ))
             ) : pageData.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-5 py-16 text-center">
+                <td colSpan={tableColSpan} className="px-5 py-16 text-center">
                   <div className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
                     <Inbox className="h-6 w-6" />
                   </div>
@@ -434,16 +456,21 @@ export default function OutlineReviewPage() {
               pageData.map((item: ThesisOutlineResponse, idx) => {
                 const rowNumber = (currentPage - 1) * 15 + idx + 1;
                 const isPending = item.status === "PENDING";
-                const fileName = toOutlineDisplayFileName(
-                  getFileNameFromUrl(item.outlineFile),
+                const fileName = formatStudentDocumentDisplayName(
+                  item.studentName,
+                  "outline",
                 );
 
+                // SV chưa có bản ghi đề cương (chưa nộp, chưa phân công GVNX): không có lịch sử, không thao tác được
+                const hasOutline = Boolean(item.publicId);
                 const isMainSupervisor = item.canWriteAdvisorFeedback === true;
                 const canReviewerAction =
                   activeRole === "reviewer" &&
                   item.canReview === true &&
                   isPending &&
                   deadlineInfo.canReview;
+                // Đang gia hạn chấm: SV không sửa được nữa nên chỉ còn Đạt / Không đạt
+                const isFinalDecision = deadlineInfo.status === "EXTENDED";
                 const canSupervisorAction =
                   activeRole === "guide" &&
                   isMainSupervisor &&
@@ -452,19 +479,27 @@ export default function OutlineReviewPage() {
                 return (
                   // Bấm vào dòng để xem lịch sử các lần nộp đề cương
                   <tr
-                    key={item.publicId}
-                    data-id={item.publicId}
-                    tabIndex={0}
-                    title={`Bấm để xem lịch sử nộp đề cương của ${item.studentName}`}
-                    onClick={() => setHistoryItem(item)}
+                    key={item.publicId || `topic-${item.topicPublicId}`}
+                    data-id={item.publicId || undefined}
+                    tabIndex={hasOutline ? 0 : undefined}
+                    title={
+                      hasOutline
+                        ? `Bấm để xem lịch sử nộp đề cương của ${item.studentName}`
+                        : undefined
+                    }
+                    onClick={hasOutline ? () => setHistoryItem(item) : undefined}
                     onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget) return;
+                      if (!hasOutline || e.target !== e.currentTarget) return;
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         setHistoryItem(item);
                       }
                     }}
-                    className="cursor-pointer transition-colors hover:bg-blue-50/40 focus-visible:bg-blue-50/40 focus-visible:outline-none"
+                    className={
+                      hasOutline
+                        ? "cursor-pointer transition-colors hover:bg-blue-50/40 focus-visible:bg-blue-50/40 focus-visible:outline-none"
+                        : "transition-colors"
+                    }
                   >
                     <td className="px-4 py-4 text-center text-[13px] font-semibold text-slate-400">
                       {rowNumber}
@@ -489,7 +524,11 @@ export default function OutlineReviewPage() {
                         className="line-clamp-2 text-[13px] font-medium leading-6 text-slate-800"
                         title={item.topicName || item.title || ""}
                       >
-                        {item.topicName || item.title || ""}
+                        {item.topicName || item.title || (
+                          <span className="italic text-slate-400">
+                            Chưa có tên đề tài
+                          </span>
+                        )}
                       </p>
                     </td>
 
@@ -515,13 +554,10 @@ export default function OutlineReviewPage() {
                               </button>
                             </div>
                             <div
-                              className="mt-1 flex items-center gap-1.5 whitespace-nowrap text-[12.5px] text-slate-600"
+                              className="mt-1 whitespace-nowrap font-mono text-[11px] text-slate-600"
                               title="Thời gian nộp"
                             >
-                              <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                              <span className="font-mono text-[11px] text-slate-600">
-                                {formatDate(item.submittedAt, "full")}
-                              </span>
+                              {formatDate(item.submittedAt, "full")}
                             </div>
                           </div>
                         ) : !item.status ? (
@@ -536,123 +572,151 @@ export default function OutlineReviewPage() {
                       </div>
                     </td>
 
-                    {/* TRẠNG THÁI */}
-                    <td className="px-5 py-4">
-                      <span
-                        className={`inline-flex items-center whitespace-nowrap rounded-full border px-3 py-1.5 text-[11.5px] font-bold ${getOutlineStatusBadgeClass(
-                          item.status,
-                        )}`}
-                      >
-                        {item.statusDescription ||
-                          getOutlineStatusLabel(item.status)}
-                      </span>
-                      {item.reviewedAt && (
-                        <div className="mt-1.5 whitespace-nowrap font-mono text-[11px] text-slate-500">
-                          Duyệt: {formatDate(item.reviewedAt, "full")}
-                        </div>
-                      )}
-                    </td>
+                    {/* TRẠNG THÁI (ẩn ở tab Chưa nộp và Chờ duyệt) */}
+                    {showStatusCol && (
+                      <td className="px-5 py-4">
+                        <span
+                          className={`inline-flex items-center whitespace-nowrap rounded-full border px-3 py-1.5 text-[11.5px] font-bold ${getOutlineStatusBadgeClass(
+                            item.status,
+                          )}`}
+                        >
+                          {item.statusDescription ||
+                            getOutlineStatusLabel(item.status)}
+                        </span>
+                        {item.reviewedAt && (
+                          <div className="mt-1.5 whitespace-nowrap font-mono text-[11px] text-slate-500">
+                            {formatDate(item.reviewedAt, "full")}
+                          </div>
+                        )}
+                      </td>
+                    )}
 
                     {/* THAO TÁC */}
-                    <td
-                      className="whitespace-nowrap px-3 py-4"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="flex items-center justify-center gap-2">
-                        {/* Thao tác cho GVNX (Thẩm định đề cương) */}
-                        {activeRole === "reviewer" && (
-                          <>
-                            {isPending ? (
-                              canReviewerAction ? (
-                                <>
-                                  <Button
-                                    type="button"
-                                    variant="success"
-                                    size="sm"
-                                    className="text-[12px] font-bold"
-                                    onClick={() => handleClickApprove(item)}
-                                    title="Phê duyệt đề cương"
-                                  >
-                                    Duyệt
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    className="border-red-200 text-[12px] font-bold text-red-600 hover:bg-red-50 hover:text-red-700"
-                                    onClick={() => handleClickReject(item)}
-                                    title="Từ chối / Yêu cầu chỉnh sửa đề cương"
-                                  >
-                                    Yêu cầu sửa
-                                  </Button>
-                                </>
-                              ) : (
-                                <span
-                                  className="text-[12.5px] text-slate-400"
-                                  title={
-                                    !deadlineInfo.canReview
-                                      ? deadlineInfo.label
-                                      : "Chưa đủ điều kiện thẩm định"
-                                  }
-                                >
-                                  {deadlineInfo.status === "CLOSED"
-                                    ? "Đã hết hạn thẩm định"
-                                    : "Không thể thao tác"}
-                                </span>
-                              )
-                            ) : !item.status ? (
-                              <span className="text-[12px] text-slate-400">
-                                —
-                              </span>
-                            ) : (
-                              // Đã duyệt / Yêu cầu sửa / Không đạt: bấm mắt để xem lịch sử
-                              <button
-                                type="button"
-                                onClick={() => setHistoryItem(item)}
-                                className="cursor-pointer rounded-md p-1.5 text-slate-500 transition hover:bg-blue-50 hover:text-blue-600"
-                                title="Xem lịch sử nộp đề cương"
-                                aria-label="Xem lịch sử nộp đề cương"
-                              >
-                                <Eye className="h-4 w-4" />
-                              </button>
+                    {showActionCol && (
+                      <td
+                        className="whitespace-nowrap px-5 py-4"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                          <div className="flex items-center justify-start gap-2">
+                            {/* Thao tác cho GVNX (Thẩm định đề cương) */}
+                            {activeRole === "reviewer" && (
+                              <>
+                                {isPending ? (
+                                  canReviewerAction ? (
+                                    <>
+                                      <Button
+                                        type="button"
+                                        variant="success"
+                                        size="sm"
+                                        className="text-[12px] font-bold"
+                                        onClick={() => handleClickApprove(item)}
+                                        title="Phê duyệt đề cương"
+                                      >
+                                        Duyệt
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="border-red-200 text-[12px] font-bold text-red-600 hover:bg-red-50 hover:text-red-700"
+                                        onClick={() => handleClickReject(item)}
+                                        title={
+                                          isFinalDecision
+                                            ? "Đánh giá Không đạt đề cương"
+                                            : "Từ chối / Yêu cầu chỉnh sửa đề cương"
+                                        }
+                                      >
+                                        Từ chối
+                                      </Button>
+                                    </>
+                                  ) : (
+                                    <div
+                                      className="flex items-center gap-2"
+                                      title={
+                                        !deadlineInfo.canReview
+                                          ? deadlineInfo.status === "CLOSED"
+                                            ? "Đã hết hạn thẩm định đề cương"
+                                            : deadlineInfo.label
+                                          : "Chưa đủ điều kiện thẩm định"
+                                      }
+                                    >
+                                      <Button
+                                        type="button"
+                                        variant="success"
+                                        size="sm"
+                                        className="text-[12px] font-bold"
+                                        disabled
+                                      >
+                                        Duyệt
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="border-red-200 text-[12px] font-bold text-red-600"
+                                        disabled
+                                      >
+                                        Từ chối
+                                      </Button>
+                                    </div>
+                                  )
+                                ) : null}
+                              </>
                             )}
-                          </>
-                        )}
 
-                        {/* Thao tác cho GVHD (Gửi nhận xét góp ý) */}
-                        {activeRole === "guide" && (
-                          <>
-                            {!isMainSupervisor ? (
-                              <span
-                                className="rounded-full bg-slate-100 px-3 py-1.5 text-[11.5px] font-bold text-slate-500"
-                                title="Giảng viên đồng hướng dẫn chỉ có quyền xem đề cương."
-                              >
-                                Đồng GVHD (Chỉ xem)
-                              </span>
-                            ) : canSupervisorAction ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                className="gap-1 text-[12px] font-bold"
-                                onClick={() => setFeedbackItem(item)}
-                              >
-                                <MessageSquare className="w-3.5 h-3.5" />
-                                <span>
-                                  {item.advisorFeedback ? "Sửa góp ý" : "Góp ý"}
-                                </span>
-                              </Button>
-                            ) : (
-                              <span
-                                className="text-[12.5px] text-slate-400"
-                                title={deadlineInfo.label}
-                              >
-                                Đã khóa góp ý
-                              </span>
+                            {/* Thao tác cho GVHD (Gửi nhận xét góp ý) */}
+                            {activeRole === "guide" && (
+                              <>
+                                {!hasOutline ? (
+                                  <span className="text-[12px] text-slate-400">
+                                    —
+                                  </span>
+                                ) : !isMainSupervisor ? (
+                                  <span
+                                    className="rounded-full bg-slate-100 px-3 py-1.5 text-[11.5px] font-bold text-slate-500"
+                                    title="Giảng viên đồng hướng dẫn chỉ có quyền xem đề cương."
+                                  >
+                                    Đồng GVHD (Chỉ xem)
+                                  </span>
+                                ) : canSupervisorAction ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    className="gap-1 text-[12px] font-bold"
+                                    onClick={() => setFeedbackItem(item)}
+                                  >
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                    <span>
+                                      {item.advisorFeedback ? "Sửa góp ý" : "Góp ý"}
+                                    </span>
+                                  </Button>
+                                ) : (
+                                  <span
+                                    className="inline-flex"
+                                    title={
+                                      deadlineInfo.status === "CLOSED"
+                                        ? "Đã khóa góp ý do hết hạn"
+                                        : deadlineInfo.label
+                                    }
+                                  >
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      className="gap-1 text-[12px] font-bold"
+                                      disabled
+                                    >
+                                      <MessageSquare className="w-3.5 h-3.5" />
+                                      <span>
+                                        {item.advisorFeedback ? "Sửa góp ý" : "Góp ý"}
+                                      </span>
+                                    </Button>
+                                  </span>
+                                )}
+                              </>
                             )}
-                          </>
-                        )}
-                      </div>
-                    </td>
+                          </div>
+                        </td>
+                    )}
                   </tr>
                 );
               })
@@ -692,7 +756,7 @@ export default function OutlineReviewPage() {
               <ChevronLeft size={18} />
             </Button>
             <span
-              className="flex h-9 min-w-9 items-center justify-center rounded-lg bg-blue-600 px-3 text-[12px] font-semibold text-white"
+              className="flex h-9 min-w-9 items-center justify-center rounded-lg bg-[#1565C0] px-3 text-[12px] font-semibold text-white"
               title={`Trang ${currentPage} / ${totalPages}`}
             >
               {currentPage}
@@ -712,6 +776,7 @@ export default function OutlineReviewPage() {
           </div>
         </div>
       )}
+      </div>
 
       {/* Modals Popup */}
       <OutlineClassroomPreviewModal
@@ -735,7 +800,7 @@ export default function OutlineReviewPage() {
       <RejectOutlineModal
         key={`reject-${rejectItem?.publicId ?? "closed"}`}
         item={rejectItem}
-        deadlineStatus={deadlineInfo.rawStatus}
+        isFinalDecision={deadlineInfo.status === "EXTENDED"}
         onClose={() => setRejectItem(null)}
         onConfirm={handleConfirmReject}
         isPending={isReviewing}

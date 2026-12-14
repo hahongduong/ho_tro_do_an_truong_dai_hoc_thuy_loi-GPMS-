@@ -10,6 +10,7 @@ import com.example.tlu_gpms_system.features.grade_capstone.entity.EvaluationShee
 import com.example.tlu_gpms_system.features.grade_capstone.entity.EvaluationSheetStatus;
 import com.example.tlu_gpms_system.features.grade_capstone.enums.GradingReadonlyReason;
 import com.example.tlu_gpms_system.features.outline.entity.ThesisTopic;
+import com.example.tlu_gpms_system.features.score_config.constant.ScoreConstants;
 import com.example.tlu_gpms_system.features.score_config.entity.EvaluationCriteria;
 import com.example.tlu_gpms_system.features.score_config.entity.EvaluationCriteriaGroup;
 import com.example.tlu_gpms_system.features.score_config.entity.EvaluationTemplate;
@@ -67,6 +68,7 @@ public final class EvaluationSheetAssembler {
                 .totalCriteria(criteria.size())
                 .totalScore(submitted ? sheet.getTotalScore() : null)
                 .advisorScore(submitted ? EvaluationScoreCalculator.round1(sheet.getTotalScore()) : null)
+                .passScore(ScoreConstants.PASS_SCORE)
                 .submittedAt(sheet.getSubmittedAt())
                 .updatedAt(sheet.getUpdatedAt() != null ? sheet.getUpdatedAt() : sheet.getCreatedAt())
                 .deadline(toDeadlineResponse(deadline, now))

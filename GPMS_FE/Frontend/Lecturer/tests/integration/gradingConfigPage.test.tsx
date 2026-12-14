@@ -36,7 +36,8 @@ const serviceMock = vi.hoisted(() => ({
 vi.mock('@/features/department/score_management/services/rubric.service', () => ({ rubricService: serviceMock }))
 
 // Dropdown học kỳ: cố định 1 học kỳ để không phải gọi API học kỳ của feature khác
-vi.mock('@/features/department/lecturer_management', () => {
+vi.mock('@/features/department/lecturer_management', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/department/lecturer_management')>()
   const semester = {
     publicId: 's-1',
     name: 'Học kỳ 1 năm học 2026-2027',
@@ -46,6 +47,7 @@ vi.mock('@/features/department/lecturer_management', () => {
     endDate: '15-01-2027',
   }
   return {
+    ...actual,
     useSemesterScope: () => ({
       semesters: [semester],
       academicYears: ['2026-2027'],
@@ -189,7 +191,8 @@ describe('GradingConfigPage (nối API)', () => {
 
     const table = await findTable()
     expect(await table.findByRole('button', { name: 'Rubric HD 2026' })).toBeInTheDocument()
-    expect(table.getByText('2 học kỳ · 37 phiếu chấm')).toBeInTheDocument()
+    expect(table.getByText('2 học kỳ')).toBeInTheDocument()
+    expect(table.getByText('37 phiếu chấm')).toBeInTheDocument()
     expect(table.getByRole('img', { name: /Tổng trọng số \(60%\) chưa đạt 100%/ })).toBeInTheDocument()
     expect(serviceMock.getList).toHaveBeenCalledWith('ADVISOR')
 

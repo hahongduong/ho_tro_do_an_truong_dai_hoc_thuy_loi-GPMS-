@@ -23,6 +23,7 @@ import { ResizableSplit } from '@/shared/components/ui'
 import type { SemesterOption } from '@/features/department/student_management'
 import type { SupervisorLecturer, SupervisorStudent, RegistrationDeadlineInfo } from '../types'
 import { matchTeacher } from '../services/supervisor.service'
+import { SemesterScopeFilter } from './SemesterScopeFilter'
 
 function formatDeadlineDateTime(val?: string | null): string {
   if (!val) return ''
@@ -778,55 +779,26 @@ export function SupervisorWorkspaceView({
             <span>Quay lại</span>
           </button>
 
-          <div className="inline-flex items-center gap-2">
-            <select
-              aria-label="Chọn năm học"
-              value={year}
-              onChange={(e) => onYearChange?.(e.target.value)}
-              className="h-9 px-3.5 pr-8 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg text-[13px] font-semibold text-slate-800 outline-none focus:border-[#1565C0] focus:ring-2 focus:ring-blue-100 transition appearance-none cursor-pointer shadow-xs"
-              style={{
-                backgroundImage: `url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='M6 9l6 6 6-6'/%3e%3c/svg%3e")`,
-                backgroundRepeat: 'no-repeat',
-                backgroundPosition: 'right 10px center',
-              }}
-            >
-              {(academicYears && academicYears.length > 0 ? academicYears : [year]).map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Chọn học kỳ"
-              value={selectedSemesterId}
-              onChange={(e) => onSemesterChange?.(e.target.value)}
-              className="h-9 px-3.5 pr-8 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg text-[13px] font-semibold text-slate-800 outline-none focus:border-[#1565C0] focus:ring-2 focus:ring-blue-100 transition appearance-none cursor-pointer shadow-xs"
-              style={{
-                backgroundImage: `url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='M6 9l6 6 6-6'/%3e%3c/svg%3e")`,
-                backgroundRepeat: 'no-repeat',
-                backgroundPosition: 'right 10px center',
-              }}
-            >
-              {(termsOfYear && termsOfYear.length > 0
+          <SemesterScopeFilter
+            selectedYear={year}
+            selectedSemesterId={selectedSemesterId || ''}
+            academicYears={academicYears && academicYears.length > 0 ? academicYears : year ? [year] : []}
+            termsOfYear={
+              termsOfYear && termsOfYear.length > 0
                 ? termsOfYear
-                : [
-                  {
-                    publicId: selectedSemesterId || '',
-                    term: semesterName,
-                    name: semesterName,
-                  } as SemesterOption,
-                ]
-              ).map((t) => {
-                const termId = t.publicId || (t as any).id || ''
-                const termLabel = t.term || t.name
-                return (
-                  <option key={termId} value={termId}>
-                    {termLabel}
-                  </option>
-                )
-              })}
-            </select>
-          </div>
+                : selectedSemesterId
+                  ? [
+                      {
+                        publicId: selectedSemesterId,
+                        term: semesterName,
+                        name: semesterName,
+                      } as SemesterOption,
+                    ]
+                  : []
+            }
+            onYearChange={(y) => onYearChange?.(y)}
+            onSemesterChange={(s) => onSemesterChange?.(s)}
+          />
 
           {/* Chip hiển thị đếm ngược / Trạng thái Thời hạn bên cạnh bộ chọn Học kỳ/Năm học */}
           {isDeadlineOpen ? (
@@ -865,13 +837,13 @@ export function SupervisorWorkspaceView({
                   Trạng thái: Đã khóa {lockedByName ? `(${lockedByName})` : ''}
                 </div>
                 <div className="text-[10.5px] text-slate-500 font-medium">
-                  {lockedAt || '20:15 26/10/2026'}
+                  {lockedAt || ''}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setUnlockModalOpen(true)}
-                className="h-9 px-4 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs shrink-0"
+                className="h-9 px-4 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-[13px] font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-xs shrink-0"
               >
                 <Unlock className="w-4 h-4 text-slate-500" />
                 <span>Mở khóa để sửa</span>
@@ -893,7 +865,7 @@ export function SupervisorWorkspaceView({
                   setLockModalOpen(true)
                 }}
                 className={cn(
-                  'h-9 px-4 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs shrink-0',
+                  'h-9 px-4 rounded-lg text-[13px] font-semibold transition flex items-center gap-1.5 shadow-xs shrink-0',
                   canLock
                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer shadow-emerald-600/25'
                     : 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300 pointer-events-none',
@@ -998,7 +970,7 @@ export function SupervisorWorkspaceView({
                     className={cn(
                       'h-9 px-3.5 rounded-lg text-white text-[13px] font-semibold transition shadow-xs flex items-center justify-center gap-1.5 shrink-0',
                       selectedCount > 0 && !isLocked && !isDeadlineOpen
-                        ? 'bg-[#10B981] hover:bg-[#059669] cursor-pointer'
+                        ? 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer'
                         : 'bg-slate-300 text-slate-500 cursor-not-allowed pointer-events-none',
                     )}
                   >
@@ -1038,15 +1010,15 @@ export function SupervisorWorkspaceView({
           </div>
 
           {/* 3 Tabs phân loại: 1. Đã nhận GV -> 2. Chưa nhận GV -> 3. Đã phân công */}
-          <div className="h-9 bg-slate-200/70 p-0.5 rounded-lg flex items-center gap-1 mb-1 text-[12px] font-semibold overflow-x-auto shadow-2xs">
+          <div className="shrink-0 h-10 bg-slate-100 p-1 rounded-xl border border-slate-200/90 flex items-stretch gap-1.5 mb-1.5 text-[13px] font-semibold overflow-hidden">
             <button
               type="button"
               onClick={() => handleTabChange('received')}
               className={cn(
-                'flex-1 h-8 px-2 rounded-md flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap',
+                'flex-1 px-2 rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap',
                 currentTab === 'received'
-                  ? 'bg-white text-blue-700 font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900',
+                  ? 'bg-white text-[#1565C0] font-bold shadow-xs ring-1 ring-blue-200/80'
+                  : 'bg-slate-200/85 text-slate-600 hover:bg-slate-300/75 hover:text-slate-900 font-medium',
               )}
             >
               <span>Đã nhận giảng viên</span>
@@ -1054,8 +1026,8 @@ export function SupervisorWorkspaceView({
                 className={cn(
                   'px-1.5 py-0.5 text-[11px] font-bold rounded-full',
                   currentTab === 'received'
-                    ? 'bg-blue-100 text-blue-700'
-                    : 'bg-slate-200/80 text-slate-600',
+                    ? 'bg-[#E3F2FD] text-[#1565C0]'
+                    : 'bg-slate-300/80 text-slate-600',
                 )}
               >
                 {countReceived}
@@ -1066,10 +1038,10 @@ export function SupervisorWorkspaceView({
               type="button"
               onClick={() => handleTabChange('unassigned')}
               className={cn(
-                'flex-1 h-8 px-2 rounded-md flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap',
+                'flex-1 px-2 rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap',
                 currentTab === 'unassigned'
-                  ? 'bg-white text-blue-700 font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900',
+                  ? 'bg-white text-[#1565C0] font-bold shadow-xs ring-1 ring-blue-200/80'
+                  : 'bg-slate-200/85 text-slate-600 hover:bg-slate-300/75 hover:text-slate-900 font-medium',
               )}
             >
               <span>Chưa nhận giảng viên</span>
@@ -1077,8 +1049,8 @@ export function SupervisorWorkspaceView({
                 className={cn(
                   'px-1.5 py-0.5 text-[11px] font-bold rounded-full',
                   currentTab === 'unassigned'
-                    ? 'bg-blue-100 text-blue-700'
-                    : 'bg-slate-200/80 text-slate-600',
+                    ? 'bg-[#E3F2FD] text-[#1565C0]'
+                    : 'bg-slate-300/80 text-slate-600',
                 )}
               >
                 {countUnassigned}
@@ -1089,10 +1061,10 @@ export function SupervisorWorkspaceView({
               type="button"
               onClick={() => handleTabChange('approved')}
               className={cn(
-                'flex-1 h-8 px-2 rounded-md flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap',
+                'flex-1 px-2 rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap',
                 currentTab === 'approved'
-                  ? 'bg-white text-blue-700 font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900',
+                  ? 'bg-white text-[#1565C0] font-bold shadow-xs ring-1 ring-blue-200/80'
+                  : 'bg-slate-200/85 text-slate-600 hover:bg-slate-300/75 hover:text-slate-900 font-medium',
               )}
             >
               <span>Đã phân công</span>
@@ -1100,8 +1072,8 @@ export function SupervisorWorkspaceView({
                 className={cn(
                   'px-1.5 py-0.5 text-[11px] font-bold rounded-full',
                   currentTab === 'approved'
-                    ? 'bg-blue-100 text-blue-700'
-                    : 'bg-slate-200/80 text-slate-600',
+                    ? 'bg-[#E3F2FD] text-[#1565C0]'
+                    : 'bg-slate-300/80 text-slate-600',
                 )}
               >
                 {countApproved}
@@ -1110,7 +1082,7 @@ export function SupervisorWorkspaceView({
           </div>
 
           {/* Khung Bảng Sinh viên hoàn chỉnh (Duy nhất 1 table với Header sticky top-0, đảm bảo checkbox thẳng tuyệt đối) */}
-          <div className="flex-1 min-h-0 bg-white border border-slate-200 rounded-xl shadow-xs overflow-y-auto [scrollbar-gutter:stable]">
+          <div className="flex-1 min-h-0 bg-white border border-slate-200 rounded-xl shadow-xs overflow-y-auto">
             <table className="w-full text-left text-sm border-collapse table-fixed">
               <colgroup>
                 <col className={currentTab === 'approved' ? 'w-[26%]' : 'w-[30%]'} />
@@ -1557,15 +1529,15 @@ export function SupervisorWorkspaceView({
           </div>
 
           {/* Tab Bar Lọc Nhanh Đơn Vị */}
-          <div className="shrink-0 h-9 bg-slate-200/70 p-0.5 rounded-lg flex items-center gap-1 mb-1.5 text-[12px] font-semibold overflow-x-auto shadow-2xs">
+          <div className="shrink-0 h-10 bg-slate-100 p-1 rounded-xl border border-slate-200/90 flex items-stretch gap-1.5 mb-1.5 text-[12.5px] font-semibold overflow-hidden">
             <button
               type="button"
               onClick={() => setLecturerCategory('all')}
               className={cn(
-                'flex-1 h-8 px-2 rounded-md flex items-center justify-center transition text-center cursor-pointer whitespace-nowrap',
+                'flex-1 px-2 rounded-lg flex items-center justify-center transition text-center cursor-pointer whitespace-nowrap',
                 lecturerCategory === 'all'
-                  ? 'bg-white text-blue-700 shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900',
+                  ? 'bg-white text-[#1565C0] shadow-xs font-bold ring-1 ring-blue-200/80'
+                  : 'bg-slate-200/85 text-slate-600 hover:bg-slate-300/75 hover:text-slate-900 font-medium',
               )}
             >
               Tất cả
@@ -1574,10 +1546,10 @@ export function SupervisorWorkspaceView({
               type="button"
               onClick={() => setLecturerCategory('internal')}
               className={cn(
-                'flex-1 h-8 px-2 rounded-md flex items-center justify-center transition text-center cursor-pointer whitespace-nowrap',
+                'flex-1 px-2 rounded-lg flex items-center justify-center transition text-center cursor-pointer whitespace-nowrap',
                 lecturerCategory === 'internal'
-                  ? 'bg-white text-blue-700 shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900',
+                  ? 'bg-white text-[#1565C0] shadow-xs font-bold ring-1 ring-blue-200/80'
+                  : 'bg-slate-200/85 text-slate-600 hover:bg-slate-300/75 hover:text-slate-900 font-medium',
               )}
             >
               Trong bộ môn
@@ -1586,10 +1558,10 @@ export function SupervisorWorkspaceView({
               type="button"
               onClick={() => setLecturerCategory('dept_ext')}
               className={cn(
-                'flex-1 h-8 px-2 rounded-md flex items-center justify-center transition text-center cursor-pointer whitespace-nowrap',
+                'flex-1 px-2 rounded-lg flex items-center justify-center transition text-center cursor-pointer whitespace-nowrap',
                 lecturerCategory === 'dept_ext'
-                  ? 'bg-white text-blue-700 shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900',
+                  ? 'bg-white text-[#1565C0] shadow-xs font-bold ring-1 ring-blue-200/80'
+                  : 'bg-slate-200/85 text-slate-600 hover:bg-slate-300/75 hover:text-slate-900 font-medium',
               )}
             >
               Ngoài bộ môn
@@ -1598,20 +1570,20 @@ export function SupervisorWorkspaceView({
               type="button"
               onClick={() => setLecturerCategory('univ_ext')}
               className={cn(
-                'flex-1 h-8 px-2 rounded-md flex items-center justify-center transition text-center cursor-pointer whitespace-nowrap',
+                'flex-1 px-2 rounded-lg flex items-center justify-center transition text-center cursor-pointer whitespace-nowrap',
                 lecturerCategory === 'univ_ext'
-                  ? 'bg-white text-blue-700 shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900',
+                  ? 'bg-white text-[#1565C0] shadow-xs font-bold ring-1 ring-blue-200/80'
+                  : 'bg-slate-200/85 text-slate-600 hover:bg-slate-300/75 hover:text-slate-900 font-medium',
               )}
             >
               Ngoài trường
             </button>
           </div>
 
-          {/* Khung Danh sách Giảng viên (Header cố định + Body cuộn độc lập) */}
-          <div className="flex-1 min-h-0 flex flex-col bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden text-left text-sm">
+          {/* Khung Danh sách Giảng viên (Header sticky top-0 chung khung cuộn để luôn thẳng hàng dù có hay không có thanh cuộn) */}
+          <div className="flex-1 min-h-0 bg-white border border-slate-200 rounded-xl shadow-xs overflow-y-auto text-left text-sm">
             {/* Tiêu đề bảng Giảng viên (cố định trên cùng) */}
-            <div className="shrink-0 grid grid-cols-12 bg-slate-100 text-[11px] font-bold text-slate-700 uppercase tracking-wider h-11 px-3.5 border-b border-slate-200 items-center">
+            <div className="sticky top-0 z-10 grid grid-cols-12 bg-slate-100 text-[11px] font-bold text-slate-700 uppercase tracking-wider h-11 px-3.5 border-b border-slate-200 items-center">
               <div className="col-span-2 text-center">CHỌN</div>
               <div className="col-span-6">TÊN GIẢNG VIÊN</div>
               <div className="col-span-4 flex items-center justify-center gap-1.5">
@@ -1645,8 +1617,8 @@ export function SupervisorWorkspaceView({
               </div>
             </div>
 
-            {/* Thân danh sách GV: CUỘN ĐỘC LẬP MƯỢT MÀ */}
-            <div className="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] divide-y divide-slate-100">
+            {/* Thân danh sách GV */}
+            <div className="divide-y divide-slate-100">
               {/* Nhóm Giảng viên còn chỉ tiêu */}
               {availableLecturers.map((l) => {
                 const isSelected = effectiveSelectedLecturerId === l.id

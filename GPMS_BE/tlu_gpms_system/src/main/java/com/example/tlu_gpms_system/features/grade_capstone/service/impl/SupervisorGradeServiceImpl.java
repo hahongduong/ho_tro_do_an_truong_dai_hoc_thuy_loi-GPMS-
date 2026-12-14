@@ -32,7 +32,9 @@ import com.example.tlu_gpms_system.features.grade_capstone.service.helper.Adviso
 import com.example.tlu_gpms_system.features.grade_capstone.service.helper.EvaluationScoreCalculator;
 import com.example.tlu_gpms_system.features.grade_capstone.service.helper.EvaluationSheetAssembler;
 import com.example.tlu_gpms_system.features.outline.entity.ThesisTopic;
+import com.example.tlu_gpms_system.features.outline.enums.TopicStatus;
 import com.example.tlu_gpms_system.features.outline.service.ThesisTopicService;
+import com.example.tlu_gpms_system.features.score_config.constant.ScoreConstants;
 import com.example.tlu_gpms_system.features.score_config.entity.EvaluationCriteria;
 import com.example.tlu_gpms_system.features.score_config.entity.EvaluationTemplate;
 import com.example.tlu_gpms_system.features.score_config.enums.EvaluationType;
@@ -60,6 +62,8 @@ import java.util.*;
 public class SupervisorGradeServiceImpl implements SupervisorGradeService {
 
     private static final EvaluationType SHEET_TYPE = EvaluationType.ADVISOR;
+    private static final String DISQUALIFY_REASON_ADVISOR_SCORE =
+            "Điểm hướng dẫn dưới " + ScoreConstants.PASS_SCORE + ", không đủ điều kiện tham gia phản biện";
 
     private final EvaluationSheetRepository evaluationSheetRepository;
     private final EvaluationDetailRepository evaluationDetailRepository;
@@ -89,7 +93,7 @@ public class SupervisorGradeServiceImpl implements SupervisorGradeService {
                         .orElseThrow(() -> new AppException(ErrorCode.SEMESTER_REQUIRED));
         LocalDateTime now = LocalDateTime.now();
 
-        // GVHD chính và GV đồng hướng dẫn đều chấm phiếu hướng dẫn của riêng mình
+        // Chỉ GVHD chính chấm phiếu hướng dẫn; GV đồng hướng dẫn không thấy đề tài ở màn này
         List<ThesisTopic> topics = thesisTopicService
                 .getTopicsForSupervisorInSemester(teacher.getId(), semester.getPublicId())
                 .stream()
@@ -101,6 +105,10 @@ public class SupervisorGradeServiceImpl implements SupervisorGradeService {
                 .getToChucHoiDongBaoVeDeadline(semester.getId())
                 .orElse(null);
         EvaluationTemplate semesterTemplate = semester.getAdvisorTemplate();
+
+        // Đề tài sinh viên đã nộp báo cáo final (điều kiện được chấm)
+        Set<Long> reportedTopicIds = topics.isEmpty() ? Set.of() : new HashSet<>(evaluationSheetRepository
+                .findTopicIdsWithSubmittedFinalReport(topics.stream().map(ThesisTopic::getId).toList()));
 
         // Phiếu ADVISOR của chính giảng viên trong các đề tài (mỗi GVHD 1 phiếu / đề tài)
         Map<Long, EvaluationSheet> sheetByTopicId = new HashMap<>();
@@ -145,8 +153,8 @@ public class SupervisorGradeServiceImpl implements SupervisorGradeService {
         for (ThesisTopic topic : topics) {
             EvaluationSheet sheet = sheetByTopicId.get(topic.getId());
             Long templateId = templateIdByTopicId.get(topic.getId());
-            AdvisorGradeTopicResponse item = toTopicItem(topic, sheet, templateId, gradedBySheetId,
-                    totalByTemplateId, councilDeadline, now);
+            AdvisorGradeTopicResponse item = toTopicItem(topic, sheet, templateId,
+                    reportedTopicIds.contains(topic.getId()), gradedBySheetId, totalByTemplateId, councilDeadline, now);
             items.add(item);
 
             switch (item.getSheetStatus()) {
@@ -190,7 +198,7 @@ public class SupervisorGradeServiceImpl implements SupervisorGradeService {
         }
 
         // Chưa có phiếu: chỉ tạo khi đề tài đủ điều kiện, chưa khóa chấm và học kỳ đã có rubric hướng dẫn
-        if (!AdvisorGradingRules.isTopicEligible(topic)) {
+        if (!AdvisorGradingRules.isTopicEligible(topic, hasSubmittedFinalReport(topic))) {
             throw new AppException(ErrorCode.GRADING_TOPIC_NOT_ELIGIBLE);
         }
         checkNotLocked(topic);
@@ -285,7 +293,7 @@ public class SupervisorGradeServiceImpl implements SupervisorGradeService {
         sheet.setUpdatedAt(now);
 
         // Cập nhật điểm hướng dẫn của đề tài (không xét ngưỡng đạt, không đổi stage):
-        // = TB phiếu của mọi GVHD (chính + đồng hướng dẫn); còn GVHD chưa nộp thì chưa có điểm.
+        // = điểm phiếu của GVHD chính (GV đồng hướng dẫn không chấm).
         // Đi qua ThesisScoreService để khóa dòng điểm, tránh ghi đè điểm Phản biện / Hội đồng chấm cùng lúc
         BigDecimal advisorScore = AdvisorGradingRules.advisorScore(topic,
                 evaluationSheetRepository.findByThesisTopicIdInAndType(List.of(topic.getId()), SHEET_TYPE));
@@ -295,7 +303,16 @@ public class SupervisorGradeServiceImpl implements SupervisorGradeService {
         // Đẩy bảng điểm bảo vệ realtime (sau commit)
         eventPublisher.publishEvent(new EvaluationSheetChangedEvent(topic.getId(), SHEET_TYPE));
 
-        notifyStudentAfterCommit(topic, resubmit);
+        // Điểm hướng dẫn dưới ngưỡng đạt: đình chỉ đề tài ngay khi nộp (trượt, không được phản biện).
+        // Đề tài đã đình chỉ thì phiếu chỉ còn xem, không sửa / nộp lại được nữa
+        boolean failed = advisorScore != null && !ScoreConstants.isPassed(advisorScore);
+        if (failed) {
+            topic.setStatus(TopicStatus.DISQUALIFIED);
+            topic.setDisqualificationReason(DISQUALIFY_REASON_ADVISOR_SCORE);
+            thesisTopicService.save(topic);
+        }
+
+        notifyStudentAfterCommit(topic, resubmit, failed);
         return buildSheetResponse(sheet, topic, details);
     }
 
@@ -315,11 +332,13 @@ public class SupervisorGradeServiceImpl implements SupervisorGradeService {
     }
 
     private AdvisorGradeTopicResponse toTopicItem(ThesisTopic topic, EvaluationSheet sheet, Long templateId,
+                                                  boolean finalReportSubmitted,
                                                   Map<Long, Integer> gradedBySheetId,
                                                   Map<Long, Integer> totalByTemplateId,
                                                   SemesterDeadline councilDeadline, LocalDateTime now) {
         EvaluationSheetStatus status = sheet != null ? sheet.getStatus() : null;
-        GradingReadonlyReason reason = AdvisorGradingRules.resolve(topic, councilDeadline, templateId != null, now);
+        GradingReadonlyReason reason = AdvisorGradingRules.resolve(topic, finalReportSubmitted, councilDeadline,
+                templateId != null, now);
         Student student = topic.getStudent();
         boolean submitted = status == EvaluationSheetStatus.SUBMITTED;
 
@@ -363,7 +382,7 @@ public class SupervisorGradeServiceImpl implements SupervisorGradeService {
     }
 
     /**
-     * Kiểm tra phiếu là phiếu hướng dẫn của giảng viên hiện tại (GVHD chính hoặc GV đồng hướng dẫn và là người chấm),
+     * Kiểm tra phiếu là phiếu hướng dẫn của giảng viên hiện tại (GVHD chính và là người chấm),
      * trả về đề tài đã nạp đủ sinh viên / học kỳ / GVHD.
      */
     private ThesisTopic loadOwnedSheetTopic(EvaluationSheet sheet, Teacher teacher) {
@@ -389,10 +408,15 @@ public class SupervisorGradeServiceImpl implements SupervisorGradeService {
 
     // Điều kiện nộp / nộp lại: đề tài đủ điều kiện và chưa khóa chấm
     private void checkCanSubmit(ThesisTopic topic) {
-        if (!AdvisorGradingRules.isTopicEligible(topic)) {
+        if (!AdvisorGradingRules.isTopicEligible(topic, hasSubmittedFinalReport(topic))) {
             throw new AppException(ErrorCode.GRADING_TOPIC_NOT_ELIGIBLE);
         }
         checkNotLocked(topic);
+    }
+
+    // Sinh viên đã nộp báo cáo final ít nhất một lần (PENDING / REQUEST_CHANGES / APPROVED đều được chấm)
+    private boolean hasSubmittedFinalReport(ThesisTopic topic) {
+        return !evaluationSheetRepository.findTopicIdsWithSubmittedFinalReport(List.of(topic.getId())).isEmpty();
     }
 
     // Đã qua endDate mốc tổ chức hội đồng bảo vệ của học kỳ thì khóa chấm
@@ -496,22 +520,25 @@ public class SupervisorGradeServiceImpl implements SupervisorGradeService {
         LocalDateTime now = LocalDateTime.now();
         List<EvaluationCriteria> criteria = evaluationTemplateService.getCriteriaOfTemplate(sheet.getTemplate().getId());
         SemesterDeadline councilDeadline = findCouncilDeadline(topic);
-        GradingReadonlyReason reason = AdvisorGradingRules.resolve(topic, councilDeadline, true, now);
+        GradingReadonlyReason reason = AdvisorGradingRules.resolve(topic, hasSubmittedFinalReport(topic),
+                councilDeadline, true, now);
         return EvaluationSheetAssembler.toSheetResponse(sheet, criteria, details, councilDeadline, reason, now);
     }
 
     /**
-     * Thông báo cho sinh viên sau khi nộp / nộp lại phiếu (không kèm số điểm).
+     * Thông báo cho sinh viên sau khi nộp / nộp lại phiếu (không kèm số điểm); điểm dưới ngưỡng thì báo trượt.
      * Gửi sau khi commit, trong transaction riêng: lỗi gửi thông báo không hủy việc nộp phiếu.
      */
-    private void notifyStudentAfterCommit(ThesisTopic topic, boolean resubmit) {
+    private void notifyStudentAfterCommit(ThesisTopic topic, boolean resubmit, boolean failed) {
         Student student = topic.getStudent();
         Account recipient = student != null ? student.getAccount() : null;
         if (recipient == null) {
             return;
         }
         String action = resubmit ? "cập nhật" : "chấm";
-        String message = "Giảng viên hướng dẫn đã " + action + " điểm hướng dẫn cho đồ án \"" + topic.getName() + "\" của bạn.";
+        String message = "Giảng viên hướng dẫn đã " + action + " điểm hướng dẫn cho đồ án \"" + topic.getName() + "\" của bạn."
+                + (failed ? " Điểm hướng dẫn chưa đạt " + ScoreConstants.PASS_SCORE
+                        + " nên đồ án không đủ điều kiện tham gia phản biện." : "");
         Runnable send = () -> {
             try {
                 evaluationSheetCommandService.sendNotification(message, recipient);

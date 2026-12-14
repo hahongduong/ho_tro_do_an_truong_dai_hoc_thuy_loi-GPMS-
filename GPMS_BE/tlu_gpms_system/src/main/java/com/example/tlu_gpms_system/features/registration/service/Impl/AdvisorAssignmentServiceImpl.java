@@ -15,6 +15,7 @@ import com.example.tlu_gpms_system.features.faculty.entity.Major;
 import com.example.tlu_gpms_system.features.faculty.repository.MajorRepository;
 import com.example.tlu_gpms_system.features.faculty.service.scope.MajorScope;
 import com.example.tlu_gpms_system.features.faculty.service.scope.MajorScopeResolver;
+import com.example.tlu_gpms_system.common.utils.mail.NotificationMailSender;
 import com.example.tlu_gpms_system.features.notification.service.NotificationService;
 import com.example.tlu_gpms_system.features.outline.enums.ThesisStage;
 import com.example.tlu_gpms_system.features.outline.enums.TopicStatus;
@@ -50,6 +51,23 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AdvisorAssignmentServiceImpl implements AdvisorAssignmentService {
 
+    // Tiêu đề email chốt phân công GVHD (nối thêm tên học kỳ)
+    private static final String ADVISOR_MAIL_TITLE = "[GPMS] Danh sách phân công GVHD đồ án tốt nghiệp ";
+
+    // Nội dung email gửi GVHD / GV đồng hướng dẫn khi chốt phân công (theo mẫu email của Bộ môn)
+    private static String advisorMailBody(String semesterName, String role, List<String> students) {
+        StringBuilder list = new StringBuilder();
+        for (int i = 0; i < students.size(); i++) {
+            list.append(String.format("%d. %s%n", i + 1, students.get(i)));
+        }
+        return String.format("""
+                Bộ môn xin gửi Thầy/Cô danh sách sinh viên Thầy/Cô được phân công %s đồ án tốt nghiệp %s (%d sinh viên):
+                %s
+                Kính nhờ Thầy/Cô kiểm tra và phản hồi Bộ môn các sai sót, nếu có.
+                Ngoài ra, kính nhờ Thầy/Cô hỗ trợ sinh viên hoàn thành đề cương theo kế hoạch thực hiện học phần tốt nghiệp.
+                Trân trọng cảm ơn Thầy/Cô.""", role, semesterName, students.size(), list);
+    }
+
     private final AdvisorRegistrationRepository advisorRegistrationRepository;
     private final ThesisTopicService thesisTopicService;
     private final AdvisorService advisorService;
@@ -61,6 +79,7 @@ public class AdvisorAssignmentServiceImpl implements AdvisorAssignmentService {
     private final DeadlineCheckService deadlineCheckService;
     private final SemesterAdvisorRepository semesterAdvisorRepository;
     private final NotificationService notificationService;
+    private final NotificationMailSender notificationMailSender;
     private final AdvisorAssignmentLockRepository advisorAssignmentLockRepository;
     private final AdvisorAssignmentLockService advisorAssignmentLockService;
     private final MajorRepository majorRepository;
@@ -655,6 +674,16 @@ public class AdvisorAssignmentServiceImpl implements AdvisorAssignmentService {
                                 + " đã có GVHD được chấp thuận, vui lòng sử dụng chức năng đổi GVHD.");
             }
 
+            // Giữ lại tên đề tài dự kiến từ đơn ban đầu của sinh viên, TRỪ đơn bị GV từ chối (REJECTED):
+            // sinh viên chỉ có đơn bị GV từ chối thì đơn TBM gán để trống tên đề tài (STC037).
+            // Phải tính trước khi chuyển đơn PENDING sang REJECTED ở dưới.
+            String initialTopicName = existingRegs.stream()
+                    .filter(r -> r.getStatus() != RegistrationStatus.REJECTED)
+                    .map(AdvisorRegistration::getTopicName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .findFirst()
+                    .orElse(topic.getName());
+
             // Chuyển tất cả các đơn PENDING cũ của SV này sang REJECTED
             for (AdvisorRegistration oldReg : existingRegs) {
                 if (oldReg.getStatus() == RegistrationStatus.PENDING) {
@@ -663,13 +692,6 @@ public class AdvisorAssignmentServiceImpl implements AdvisorAssignmentService {
                     oldRegsToReject.add(oldReg);
                 }
             }
-
-            // Giữ lại tên đề tài dự kiến từ đơn ban đầu của sinh viên
-            String initialTopicName = existingRegs.stream()
-                    .map(AdvisorRegistration::getTopicName)
-                    .filter(name -> name != null && !name.isBlank())
-                    .findFirst()
-                    .orElse(topic.getName());
 
             AdvisorRegistration reg = AdvisorRegistration.builder()
                     .student(topic.getStudent())
@@ -1001,6 +1023,13 @@ public class AdvisorAssignmentServiceImpl implements AdvisorAssignmentService {
                             advisorAssignmentMapping.mapTeacherFullName(lecturer));
                     try {
                         notificationService.pushNotification(studentMsg, topic.getStudent().getAccount());
+                        notificationMailSender.sendToStudent(topic.getStudent().getAccount(),
+                                ADVISOR_MAIL_TITLE + semester.getName(),
+                                String.format("""
+                                        Danh sách phân công giáo viên hướng dẫn đồ án tốt nghiệp %s đã được Bộ môn chốt.
+                                        Giáo viên hướng dẫn của bạn: %s.
+                                        Bạn vui lòng liên hệ giáo viên hướng dẫn để trao đổi, thống nhất tên đề tài và xây dựng đề cương theo kế hoạch.""",
+                                        semester.getName(), advisorAssignmentMapping.mapTeacherFullName(lecturer)));
                     } catch (Exception e) {
                         log.error("Lỗi khi gửi thông báo cho sinh viên {}: {}", topic.getStudent().getStudentCode(),
                                 e.getMessage());
@@ -1040,6 +1069,8 @@ public class AdvisorAssignmentServiceImpl implements AdvisorAssignmentService {
                         semester.getName(), studentList.size(), String.join(", ", studentList));
                 try {
                     notificationService.pushNotification(msg, teacherAcc);
+                    notificationMailSender.sendToTeacher(teacherAcc, ADVISOR_MAIL_TITLE + semester.getName(),
+                            advisorMailBody(semester.getName(), "hướng dẫn", studentList));
                 } catch (Exception e) {
                     log.error("Lỗi khi gửi thông báo cho GVHD: {}", e.getMessage());
                 }
@@ -1054,6 +1085,8 @@ public class AdvisorAssignmentServiceImpl implements AdvisorAssignmentService {
                         semester.getName(), studentList.size(), String.join(", ", studentList));
                 try {
                     notificationService.pushNotification(msg, teacherAcc);
+                    notificationMailSender.sendToTeacher(teacherAcc, ADVISOR_MAIL_TITLE + semester.getName(),
+                            advisorMailBody(semester.getName(), "đồng hướng dẫn", studentList));
                 } catch (Exception e) {
                     log.error("Lỗi khi gửi thông báo cho GV đồng hướng dẫn: {}", e.getMessage());
                 }
@@ -1149,23 +1182,19 @@ public class AdvisorAssignmentServiceImpl implements AdvisorAssignmentService {
         // 1. Kiểm tra thời hạn đăng ký GVHD của sinh viên: Phải được thiết lập và đã
         // kết thúc
         Optional<SemesterDeadline> regDeadlineOpt = deadlineCheckService.getDangKyGvhdDeadline(semester.getId());
-        if (regDeadlineOpt.isEmpty() || regDeadlineOpt.get().getStartDate() == null
-                || regDeadlineOpt.get().getEndDate() == null) {
+        if (regDeadlineOpt.isEmpty() || regDeadlineOpt.get().getStartDate() == null) {
             throw new AppException(ErrorCode.DEADLINE_NOT_CONFIGURED,
                     "Thời hạn 'Đăng kí giáo viên hướng dẫn' chưa được thiết lập cho học kỳ này");
         }
 
+        // Chưa quá hạn (kể cả chưa đặt giờ kết thúc) thì đợt đăng ký chưa kết thúc
         if (deadlineCheckService.isDangKyGvhdOpen(semester)
-                || LocalDateTime.now().isBefore(regDeadlineOpt.get().getEndDate())) {
+                || !regDeadlineOpt.get().isEndedAt(LocalDateTime.now())) {
             throw new AppException(ErrorCode.ADVISOR_REGISTRATION_PERIOD_ACTIVE);
         }
 
         // 2. Kiểm tra thời hạn phân công & khóa của TBM (mốc TBM_CHOT_DS_GVHD_DU_KIEN)
         deadlineCheckService.checkTbmChotDsGvhd(semester.getId());
-    }
-
-    private void validateRegistrationPeriodEnded(Semester semester) {
-        validateAssignmentPeriod(semester);
     }
 
     private void validateRegBelongsToSemester(AdvisorRegistration reg, Semester semester) {
@@ -1330,7 +1359,11 @@ public class AdvisorAssignmentServiceImpl implements AdvisorAssignmentService {
             String initialTopicName = null;
             boolean isChangeAdvisor = false;
             for (AdvisorRegistration oldReg : existingRegs) {
-                if (oldReg.getTopicName() != null && !oldReg.getTopicName().isBlank() && initialTopicName == null) {
+                // Không giữ tên đề tài từ đơn bị GV từ chối (REJECTED) (STC037).
+                // Kiểm tra trước khi đổi trạng thái đơn PENDING bên dưới.
+                if (oldReg.getStatus() != RegistrationStatus.REJECTED
+                        && oldReg.getTopicName() != null && !oldReg.getTopicName().isBlank()
+                        && initialTopicName == null) {
                     initialTopicName = oldReg.getTopicName();
                 }
                 if (oldReg.getStatus() == RegistrationStatus.PENDING) {

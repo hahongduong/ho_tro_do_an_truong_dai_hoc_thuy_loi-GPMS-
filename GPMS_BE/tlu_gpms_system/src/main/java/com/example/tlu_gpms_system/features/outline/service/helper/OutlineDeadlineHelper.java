@@ -29,7 +29,7 @@ public final class OutlineDeadlineHelper {
         String deadlineName = deadline.getTemplate() != null ? deadline.getTemplate().getName() : null;
         LocalDateTime startDate = deadline.getStartDate();
         LocalDateTime endDate = deadline.getEndDate();
-        boolean isActive = startDate != null && endDate != null;
+        boolean isActive = startDate != null;
 
         String deadlineStatus;
         if (!isActive) {
@@ -39,7 +39,7 @@ public final class OutlineDeadlineHelper {
         } else {
             LocalDateTime now = LocalDateTime.now();
             if (deadline.getStatus() == DeadlineStatus.EXTENDED) {
-                if (now.isAfter(endDate)) {
+                if (deadline.isEndedAt(now)) {
                     deadlineStatus = "CLOSED";
                 } else if (now.isBefore(startDate)) {
                     deadlineStatus = "NOT_STARTED";
@@ -48,7 +48,7 @@ public final class OutlineDeadlineHelper {
                 }
             } else if (now.isBefore(startDate)) {
                 deadlineStatus = "NOT_STARTED";
-            } else if (now.isAfter(endDate)) {
+            } else if (deadline.isEndedAt(now)) {
                 deadlineStatus = "CLOSED";
             } else {
                 deadlineStatus = "OPEN";

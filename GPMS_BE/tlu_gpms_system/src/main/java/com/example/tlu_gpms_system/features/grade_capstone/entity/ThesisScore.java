@@ -54,7 +54,7 @@ public class ThesisScore {
     @Column(name = "examiner_score", precision = 3, scale = 1)
     BigDecimal examinerScore;
 
-    // true nếu Điểm Phản biện >= 5.0; null khi chưa đủ 2 phiếu
+    // true nếu Điểm Phản biện >= ScoreConstants.PASS_SCORE (5.5); null khi chưa đủ 2 phiếu
     @Column(name = "examiner_passed")
     Boolean examinerPassed;
 

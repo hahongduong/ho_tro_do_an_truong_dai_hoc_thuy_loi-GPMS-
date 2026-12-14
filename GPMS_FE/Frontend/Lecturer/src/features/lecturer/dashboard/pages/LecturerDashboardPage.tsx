@@ -23,21 +23,21 @@ interface QuickLink {
 // Lối tắt tới các chức năng chính (chưa có API tổng hợp số liệu nên không hiển thị số đếm)
 const QUICK_LINKS: QuickLink[] = [
   {
-    to: '/lecturer/supervisor-requests',
+    to: '/lecturer/topic-assignment/supervisor-requests',
     title: 'Đăng ký GVHD',
     description: 'Duyệt đơn đăng ký hướng dẫn của sinh viên',
     icon: UserPlus,
     iconClass: 'bg-amber-50 text-amber-600',
   },
   {
-    to: '/lecturer/topic-proposals',
+    to: '/lecturer/topic-assignment/topic-proposals',
     title: 'Duyệt tên đề tài',
     description: 'Xem và duyệt yêu cầu đổi / chốt tên đề tài',
     icon: FileText,
     iconClass: 'bg-purple-50 text-purple-600',
   },
   {
-    to: '/lecturer/report-check',
+    to: '/lecturer/topic-assignment/report-check',
     title: 'Báo cáo & Đạo văn',
     description: 'Kiểm tra báo cáo và nộp kết quả đạo văn',
     icon: ShieldCheck,

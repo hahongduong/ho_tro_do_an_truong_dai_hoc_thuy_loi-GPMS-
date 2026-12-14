@@ -2,47 +2,39 @@ import React, { useMemo, useState } from 'react'
 import {
   Calendar,
   CalendarDays,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Inbox,
   Lock,
   MapPin,
   Pencil,
   PlusCircle,
-  RotateCcw,
   Trash2,
-  UserPlus,
   X,
 } from 'lucide-react'
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  FormField,
-  Input,
-  Skeleton,
-} from '@/shared/components/ui'
+import { ConfirmDialog, Skeleton } from '@/shared/components/ui'
 import {
   useCouncilDefenseSchedule,
-  useBatchScheduleDefenseSlots,
+  useScheduleDefenseSlot,
   useUnscheduleDefenseSlot,
-  useResetCouncilSchedule,
-  useCreateDefenseSession,
   useDeleteDefenseSession,
 } from '../hooks/useDefenseSchedule'
-import type { DefenseSlot, ScheduleBlockedReason } from '../types'
+import type { CouncilDefenseSchedule, DefenseSlot, DefenseStatus, ScheduleBlockedReason } from '../types'
+import { formatDate } from '@/shared/utils'
 import {
-  addMinutesToDateTime,
-  combineDateAndTime,
   formatDateSlash,
   formatDayOfWeekDate,
   formatTimeSlot,
   parseIsoParts,
 } from '../utils/defenseDateUtils'
 import { ScheduleDefenseSlotDialog } from './ScheduleDefenseSlotDialog'
+import { AutoSessionDialog } from './AutoSessionDialog'
+import { EditSessionDialog } from './EditSessionDialog'
+import { ShiftBadge, StudentListBody, StudentListCard, StudentListFilter } from './StudentListPanel'
+import { matchesStudentSearch } from '../utils/scoreFormat'
+
+type ScheduleFilter = 'all' | 'unassigned' | 'assigned'
 
 // Câu thông báo cho từng lý do không xếp được ca (scheduleBlockedReason từ backend)
 const BLOCKED_REASON_MESSAGE: Record<ScheduleBlockedReason, string> = {
@@ -52,7 +44,23 @@ const BLOCKED_REASON_MESSAGE: Record<ScheduleBlockedReason, string> = {
     'Hội đồng chưa được công bố (chưa đủ 5 thành viên), chưa thể xếp ca bảo vệ.',
   DEADLINE_NOT_CONFIGURED:
     'Ngành chưa thiết lập mốc "Thời gian tổ chức Hội đồng bảo vệ" cho học kỳ này, chưa thể xếp ca bảo vệ. Vui lòng liên hệ Trưởng ngành.',
+  REVIEW_DEADLINE_NOT_CONFIGURED:
+    'Ngành chưa thiết lập mốc "Giảng viên phản biện nộp nhận xét" cho học kỳ này, chưa thể phân ca bảo vệ. Vui lòng liên hệ Trưởng ngành.',
+  REVIEW_NOT_ENDED: 'Chưa hết thời gian phản biện, chưa thể phân ca bảo vệ.',
 }
+
+// Câu thông báo kèm mốc kết thúc phản biện khi đang trong thời gian phản biện
+function blockedMessage(schedule: CouncilDefenseSchedule): string {
+  const reason = schedule.scheduleBlockedReason ?? 'NO_PERMISSION'
+  if (reason === 'REVIEW_NOT_ENDED' && schedule.reviewEndAt) {
+    return `Đang trong thời gian phản biện (đến ${formatDate(schedule.reviewEndAt, 'full')}). Sau thời điểm này Chủ tịch / Thư ký mới phân ca bảo vệ được.`
+  }
+  return BLOCKED_REASON_MESSAGE[reason]
+}
+
+// Trạng thái của sinh viên đủ điều kiện bảo vệ (đã đạt phản biện): chờ xếp ca, đã xếp ca, đã bảo vệ xong.
+// ASSIGNED_TO_COUNCIL (chưa có kết quả phản biện) và FAILED_REVIEW (không đạt) bị ẩn khỏi màn hình xếp ca
+const ELIGIBLE_DEFENSE_STATUSES = new Set<DefenseStatus>(['READY_FOR_DEFENSE', 'SCHEDULED', 'COMPLETED'])
 
 // Ca bảo vệ hiển thị trên bảng: map từ DefenseSession của BE (id = sessionPublicId)
 export interface DefenseShift {
@@ -63,11 +71,15 @@ export interface DefenseShift {
   endTime: string // HH:mm
 }
 
-// Số sinh viên tích nhanh mỗi lượt bằng nút "Chọn 10 SV"
-const QUICK_SELECT_COUNT = 10
-
 // BE trả LocalTime dạng "HH:mm" hoặc "HH:mm:ss" -> cắt về "HH:mm"
 const toHHmm = (time: string): string => time.slice(0, 5)
+
+const toSessionRequest = (shift: DefenseShift) => ({
+  name: shift.name,
+  sessionDate: shift.date,
+  startTime: shift.startTime,
+  endTime: shift.endTime,
+})
 
 interface DefenseScheduleBoardProps {
   councilPublicId: string
@@ -83,26 +95,28 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
   } = useCouncilDefenseSchedule(councilPublicId)
 
   // Mutations
-  const batchScheduleMutation = useBatchScheduleDefenseSlots(councilPublicId)
+  const scheduleSlotMutation = useScheduleDefenseSlot(councilPublicId)
   const unscheduleMutation = useUnscheduleDefenseSlot(councilPublicId)
-  const resetScheduleMutation = useResetCouncilSchedule(councilPublicId)
-  const createSessionMutation = useCreateDefenseSession(councilPublicId)
   const deleteSessionMutation = useDeleteDefenseSession(councilPublicId)
 
   // State
-  const [filterType, setFilterType] = useState<'all' | 'unassigned' | 'assigned'>('all')
-  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set())
-  const [draggedStudentId, setDraggedStudentId] = useState<string | null>(null)
-  const [dragOverShiftId, setDragOverShiftId] = useState<string | null>(null)
+  const [filterType, setFilterType] = useState<ScheduleFilter>('all')
+  const [search, setSearch] = useState('')
 
   // Dialog state
   const [editingStudent, setEditingStudent] = useState<DefenseSlot | null>(null)
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false)
-  const [isCreateShiftOpen, setIsCreateShiftOpen] = useState(false)
-  const [newShiftName, setNewShiftName] = useState('')
-  const [newShiftDate, setNewShiftDate] = useState('')
-  const [newShiftStartTime, setNewShiftStartTime] = useState('08:00')
-  const [newShiftEndTime, setNewShiftEndTime] = useState('11:30')
+  const [isCreateOpen, setIsCreateOpen] = useState(false)
+  const [editingShift, setEditingShift] = useState<DefenseShift | null>(null)
+  // Ca đang mở chi tiết (mặc định thu gọn)
+  const [expandedShiftIds, setExpandedShiftIds] = useState<Set<string>>(new Set())
+  // Popup xác nhận gỡ sinh viên / xóa ca (thay cho confirm() của trình duyệt)
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string
+    description: string
+    confirmLabel: string
+    onConfirm: () => void
+  } | null>(null)
 
   // Xác định ngày mặc định của Hội đồng
   const defaultCouncilDate = useMemo(() => {
@@ -121,7 +135,7 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
     return `${y}-${m}-${d}`
   }, [scheduleData])
 
-  // Ca bảo vệ lưu ở BE (Chủ tịch / Thư ký tự tạo, tự đặt tên); không còn ca mặc định Sáng / Chiều / Tối
+  // Ca bảo vệ lưu ở BE (Chủ tịch / Thư ký tạo); không còn ca mặc định Sáng / Chiều / Tối
   const shifts = useMemo<DefenseShift[]>(
     () =>
       (scheduleData?.sessions ?? []).map((s) => ({
@@ -134,24 +148,18 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
     [scheduleData?.sessions],
   )
 
-  // Ca chứa sinh viên: theo sessionPublicId của BE;
-  // ca xếp trước khi có tính năng ca (chưa gắn ca) thì suy ra theo ngày + khung giờ
-  const getStudentShiftId = (student: DefenseSlot): string | null => {
-    if (!student.defenseStartTime) return null
-    if (student.sessionPublicId && shifts.some((s) => s.id === student.sessionPublicId)) {
-      return student.sessionPublicId
-    }
-    const parts = parseIsoParts(student.defenseStartTime)
-    if (!parts) return null
-    const matched = shifts.find(
-      (shift) =>
-        shift.date === parts.date && parts.time >= shift.startTime && parts.time < shift.endTime,
-    )
-    return matched?.id ?? null
-  }
+  // Ca chứa sinh viên: chỉ theo sessionPublicId của BE (BE sửa / xóa ca cũng chỉ tác động nhóm này).
+  // Không suy ra ca theo giờ: sinh viên chưa gắn ca nằm ở khối "chưa thuộc ca nào"
+  const getStudentShiftId = (student: DefenseSlot): string | null =>
+    student.defenseStartTime && shifts.some((s) => s.id === student.sessionPublicId)
+      ? (student.sessionPublicId ?? null)
+      : null
 
   // Thống kê sinh viên
-  const allStudents = scheduleData?.students ?? []
+  // Chỉ giữ sinh viên đủ điều kiện bảo vệ (đã đạt phản biện); bỏ SV chưa có kết quả / không đạt phản biện
+  const allStudents = (scheduleData?.students ?? []).filter((s) =>
+    ELIGIBLE_DEFENSE_STATUSES.has(s.defenseStatus),
+  )
   const unassignedStudents = allStudents.filter((s) => !s.defenseStartTime)
   const assignedStudents = allStudents.filter((s) => Boolean(s.defenseStartTime))
 
@@ -160,261 +168,67 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
     if (filterType === 'unassigned') return unassignedStudents
     if (filterType === 'assigned') return assignedStudents
     return [...unassignedStudents, ...assignedStudents]
-  })()
+  })().filter((s) => matchesStudentSearch(search, s))
 
-  // Sinh viên đã xếp ca nhưng không thuộc ca nào đang có (dữ liệu cũ / ca không khớp giờ)
+  // Sinh viên đã có giờ nhưng chưa gắn với ca nào đang có (dữ liệu cũ)
   const orphanStudents = assignedStudents.filter((s) => getStudentShiftId(s) === null)
 
-  // Tích nhanh 10 sinh viên chưa xếp ca (theo thứ tự danh sách), bỏ qua sinh viên đã tích
-  const handleQuickSelect = () => {
-    const candidates = unassignedStudents
-      .filter((s) => s.canSchedule && !selectedStudentIds.has(s.defenseAssignmentPublicId))
-      .slice(0, QUICK_SELECT_COUNT)
-    if (candidates.length === 0) return
-    setSelectedStudentIds((prev) => {
-      const next = new Set(prev)
-      candidates.forEach((s) => next.add(s.defenseAssignmentPublicId))
-      return next
-    })
-  }
+  // Xếp / chuyển 1 sinh viên vào ca: giờ bảo vệ lấy theo ca (BE tự đặt), sinh viên cùng ca chung giờ
+  const handleMoveStudent = (student: DefenseSlot, shift: DefenseShift) => {
+    if (!student.canSchedule || student.sessionPublicId === shift.id) return
 
-  const isAllChecked =
-    filteredStudents.length > 0 &&
-    filteredStudents.every((s) => selectedStudentIds.has(s.defenseAssignmentPublicId))
-
-  // Toggle chọn tất cả
-  const handleToggleSelectAll = () => {
-    if (isAllChecked) {
-      setSelectedStudentIds((prev) => {
-        const next = new Set(prev)
-        filteredStudents.forEach((s) => next.delete(s.defenseAssignmentPublicId))
-        return next
-      })
-    } else {
-      setSelectedStudentIds((prev) => {
-        const next = new Set(prev)
-        filteredStudents.forEach((s) => next.add(s.defenseAssignmentPublicId))
-        return next
-      })
-    }
-  }
-
-  // Toggle chọn 1 sinh viên
-  const handleToggleStudent = (id: string) => {
-    setSelectedStudentIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) {
-        next.delete(id)
-      } else {
-        next.add(id)
-      }
-      return next
-    })
-  }
-
-  // Thuật toán tính giờ nối tiếp & xếp ca tuần tự
-  const handleAssignStudentsToShift = (
-    selectedIds: string[],
-    shift: DefenseShift,
-  ) => {
-    // Bỏ sinh viên đã nằm sẵn trong ca này (không xếp lại giờ của họ)
-    const targetStudentIds = selectedIds.filter((id) => {
-      const student = allStudents.find((s) => s.defenseAssignmentPublicId === id)
-      return student && student.canSchedule && getStudentShiftId(student) !== shift.id
-    })
-    if (targetStudentIds.length === 0) return
-
-    // 1. Lấy danh sách SV trong ca này hiện tại (đã sắp xếp theo defenseStartTime)
-    const studentsInShift = allStudents
-      .filter((s) => getStudentShiftId(s) === shift.id)
-      .sort((a, b) => {
-        if (!a.defenseStartTime) return 1
-        if (!b.defenseStartTime) return -1
-        return a.defenseStartTime.localeCompare(b.defenseStartTime)
-      })
-
-    // 2. Xác định mốc giờ bắt đầu nối tiếp
-    // Nếu ca đã có sinh viên: lấy defenseEndTime của sinh viên cuối cùng
-    // Nếu ca chưa có sinh viên: lấy shift.startTime của ngày shift.date
-    let curDate = shift.date
-    let curTime = shift.startTime
-
-    if (studentsInShift.length > 0) {
-      const lastStudent = studentsInShift[studentsInShift.length - 1]
-      if (lastStudent.defenseEndTime) {
-        const endParts = parseIsoParts(lastStudent.defenseEndTime)
-        if (endParts) {
-          curDate = endParts.date
-          curTime = endParts.time
-        }
-      }
+    // Sinh viên đã có số thứ tự thì giữ; sinh viên mới lấy số nhỏ nhất chưa ai dùng trong Hội đồng
+    const usedOrders = new Set(allStudents.map((s) => s.slotOrder))
+    let slotOrder = student.slotOrder
+    if (!slotOrder) {
+      slotOrder = 1
+      while (usedOrders.has(slotOrder)) slotOrder++
     }
 
-    // 3. Tìm tập hợp các slotOrder đã sử dụng trong toàn bộ Hội đồng
-    const usedOrders = new Set<number>()
-    allStudents.forEach((s) => {
-      if (s.slotOrder && !targetStudentIds.includes(s.defenseAssignmentPublicId)) {
-        usedOrders.add(s.slotOrder)
-      }
-    })
-
-    let candidateOrder = 1
-
-    // 4. Sinh danh sách ca cho từng sinh viên với thời lượng 30 phút nối tiếp
-    const itemsToSchedule: Array<{
-      defenseAssignmentPublicId: string
+    scheduleSlotMutation.mutate({
+      defenseAssignmentPublicId: student.defenseAssignmentPublicId,
       data: {
-        slotOrder: number
-        defenseStartTime: string
-        defenseEndTime: string
-        room?: string | null
-        sessionPublicId: string
-      }
-    }> = []
-
-    for (const studentId of targetStudentIds) {
-      // Tìm slotOrder nhỏ nhất chưa ai dùng
-      while (usedOrders.has(candidateOrder)) {
-        candidateOrder++
-      }
-      usedOrders.add(candidateOrder)
-
-      const startIso = combineDateAndTime(curDate, curTime)
-      const nextSlot = addMinutesToDateTime(curDate, curTime, 30)
-
-      itemsToSchedule.push({
-        defenseAssignmentPublicId: studentId,
-        data: {
-          slotOrder: candidateOrder,
-          defenseStartTime: startIso,
-          defenseEndTime: nextSlot.iso,
-          room: scheduleData?.location || null,
-          sessionPublicId: shift.id,
-        },
-      })
-
-      // Bước tiếp theo lấy mốc kết thúc của ca vừa rồi
-      curDate = nextSlot.dateStr
-      curTime = nextSlot.timeStr
-      candidateOrder++
-    }
-
-    // 5. Gọi mutation xếp ca tuần tự
-    batchScheduleMutation.mutate(itemsToSchedule, {
-      onSuccess: () => {
-        setSelectedStudentIds((prev) => {
-          const next = new Set(prev)
-          selectedIds.forEach((id) => next.delete(id))
-          return next
-        })
+        slotOrder,
+        room: student.room || scheduleData?.location || null,
+        sessionPublicId: shift.id,
       },
     })
   }
 
-  // Thao tác Drag & Drop
-  const handleDragStart = (
-    e: React.DragEvent,
-    defenseAssignmentPublicId: string,
-  ) => {
-    setDraggedStudentId(defenseAssignmentPublicId)
-    e.dataTransfer.effectAllowed = 'move'
-    e.dataTransfer.setData('text/plain', defenseAssignmentPublicId)
-  }
-
-  const handleDragOver = (e: React.DragEvent, shiftId: string) => {
-    e.preventDefault()
-    setDragOverShiftId(shiftId)
-  }
-
-  const handleDragLeave = () => {
-    setDragOverShiftId(null)
-  }
-
-  const handleDrop = (e: React.DragEvent, shift: DefenseShift) => {
-    e.preventDefault()
-    setDragOverShiftId(null)
-
-    const droppedId =
-      e.dataTransfer.getData('text/plain') || draggedStudentId
-    if (!droppedId) return
-
-    // Nếu người dùng đang chọn nhiều sinh viên và kéo 1 trong số đó: gán tất cả sinh viên được chọn
-    // Ngược lại: chỉ gán sinh viên được kéo
-    const targetIds =
-      selectedStudentIds.has(droppedId) && selectedStudentIds.size > 0
-        ? Array.from(selectedStudentIds)
-        : [droppedId]
-
-    handleAssignStudentsToShift(targetIds, shift)
-    setDraggedStudentId(null)
-  }
+  const toggleShift = (shiftId: string) =>
+    setExpandedShiftIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(shiftId)) next.delete(shiftId)
+      else next.add(shiftId)
+      return next
+    })
 
   // Gỡ 1 sinh viên khỏi ca
   const handleRemoveStudentFromShift = (student: DefenseSlot) => {
     if (!scheduleData?.canSchedule || !student.canUnschedule) return
-    if (
-      confirm(
-        `Xác nhận gỡ ca bảo vệ của sinh viên ${student.studentName} (${student.studentCode})?`,
-      )
-    ) {
-      unscheduleMutation.mutate(student.defenseAssignmentPublicId)
-    }
-  }
-
-  // Đặt lại toàn bộ lịch bảo vệ
-  const handleResetAllSchedule = () => {
-    if (!scheduleData?.canSchedule) return
-    const scheduledIds = allStudents
-      .filter((s) => s.defenseStartTime && s.canUnschedule)
-      .map((s) => s.defenseAssignmentPublicId)
-
-    if (scheduledIds.length === 0) return
-
-    if (
-      confirm(
-        `Đặt lại toàn bộ lịch bảo vệ của ${scheduleData.code}? Tất cả ${scheduledIds.length} sinh viên đã xếp ca sẽ trở về trạng thái Chưa xếp ca.`,
-      )
-    ) {
-      resetScheduleMutation.mutate(scheduledIds, {
-        onSuccess: () => {
-          setSelectedStudentIds(new Set())
-        },
-      })
-    }
-  }
-
-  // Tạo ca bảo vệ mới (lưu BE)
-  const handleConfirmCreateShift = () => {
-    const name = newShiftName.trim()
-    const date = newShiftDate.trim() || defaultCouncilDate
-    if (!name || !date || !newShiftStartTime || !newShiftEndTime) return
-    if (newShiftStartTime >= newShiftEndTime) {
-      alert('Giờ bắt đầu ca bảo vệ phải trước giờ kết thúc.')
-      return
-    }
-    createSessionMutation.mutate(
-      { name, sessionDate: date, startTime: newShiftStartTime, endTime: newShiftEndTime },
-      {
-        onSuccess: () => {
-          setIsCreateShiftOpen(false)
-          setNewShiftName('')
-        },
-      },
-    )
+    setPendingConfirm({
+      title: 'Gỡ ca bảo vệ',
+      description: `Xác nhận gỡ ca bảo vệ của sinh viên ${student.studentName} (${student.studentCode})?`,
+      confirmLabel: 'Gỡ ca',
+      onConfirm: () =>
+        unscheduleMutation.mutate(student.defenseAssignmentPublicId, {
+          onSettled: () => setPendingConfirm(null),
+        }),
+    })
   }
 
   // Xóa ca (BE gỡ sinh viên trong ca về Chưa xếp ca rồi xóa ca)
   const handleDeleteShift = (shift: DefenseShift) => {
     const studentCount = allStudents.filter((s) => getStudentShiftId(s) === shift.id).length
-    const message =
-      studentCount > 0
-        ? `Ca "${shift.name}" đang có ${studentCount} sinh viên. Xóa ca sẽ gỡ các sinh viên này về Chưa xếp ca. Tiếp tục?`
-        : `Xóa ca "${shift.name}"?`
-    if (!confirm(message)) return
-    deleteSessionMutation.mutate(shift.id, {
-      onSuccess: () => {
-        setSelectedStudentIds(new Set())
-      },
+    setPendingConfirm({
+      title: 'Xóa ca bảo vệ',
+      description:
+        studentCount > 0
+          ? `Ca "${shift.name}" đang có ${studentCount} sinh viên. Xóa ca sẽ gỡ các sinh viên này về Chưa xếp ca. Tiếp tục?`
+          : `Xóa ca "${shift.name}"?`,
+      confirmLabel: 'Xóa ca',
+      onConfirm: () =>
+        deleteSessionMutation.mutate(shift.id, { onSettled: () => setPendingConfirm(null) }),
     })
   }
 
@@ -445,11 +259,51 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
   }
 
   const canEdit = scheduleData.canSchedule
+
+  // Sinh viên chưa gắn ca (kể cả đã có giờ cũ nhưng Hội đồng chưa chấm): dùng cho chia tự động
+  const autoCandidates = allStudents.filter((s) => s.canAutoAssign)
+
+  // Ô chọn ca: "Chuyển ca" cho sinh viên đã có giờ, "Xếp vào ca" cho sinh viên chưa có ca
+  const renderSessionSelect = (
+    student: DefenseSlot,
+    currentShiftId: string | null,
+    label: 'Chuyển ca' | 'Xếp vào ca' = 'Chuyển ca',
+  ) => {
+    const isMove = label === 'Chuyển ca'
+    const targets = shifts.filter((shift) => shift.id !== currentShiftId)
+    const reason = !student.canSchedule
+      ? isMove
+        ? 'Không đổi được ca: sinh viên đã hoàn tất bảo vệ hoặc không còn đủ điều kiện'
+        : 'Chưa xếp được ca: sinh viên chưa đủ điều kiện bảo vệ'
+      : targets.length === 0
+        ? isMove
+          ? 'Chưa có ca khác để chuyển'
+          : 'Chưa có ca nào, hãy tạo ca trước'
+        : null
+    return (
+      <select
+        aria-label={`${label} - ${student.studentName}`}
+        title={reason ?? (isMove ? 'Chuyển sinh viên sang ca khác' : 'Xếp sinh viên vào một ca')}
+        disabled={reason !== null || scheduleSlotMutation.isPending}
+        value=""
+        onChange={(e) => {
+          const target = shifts.find((shift) => shift.id === e.target.value)
+          if (target) handleMoveStudent(student, target)
+        }}
+        className="h-7 max-w-[130px] rounded-lg border border-slate-200 bg-white px-1.5 text-[11px] font-bold text-[#1565C0] cursor-pointer disabled:cursor-not-allowed disabled:text-slate-400"
+      >
+        <option value="">{label}</option>
+        {targets.map((shift) => (
+          <option key={shift.id} value={shift.id}>
+            {shift.name} · {formatTimeSlot(shift.startTime)}
+          </option>
+        ))}
+      </select>
+    )
+  }
   const isOperating =
-    batchScheduleMutation.isPending ||
+    scheduleSlotMutation.isPending ||
     unscheduleMutation.isPending ||
-    resetScheduleMutation.isPending ||
-    createSessionMutation.isPending ||
     deleteSessionMutation.isPending
 
   return (
@@ -460,7 +314,7 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
           <Lock className="w-4 h-4 text-amber-600 shrink-0" />
           <span>
             <strong>Chế độ chỉ xem:</strong>{' '}
-            {BLOCKED_REASON_MESSAGE[scheduleData.scheduleBlockedReason ?? 'NO_PERMISSION']}
+            {blockedMessage(scheduleData)}
           </span>
         </div>
       )}
@@ -471,233 +325,93 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
         {/* CỘT TRÁI: Danh sách sinh viên & Bộ lọc     */}
         {/* ========================================== */}
         <div className="lg:col-span-4 xl:col-span-3.5 bg-white border border-slate-200/90 rounded-2xl shadow-xs flex flex-col overflow-hidden min-h-[560px]">
-          {/* Top Filter Bar & Chọn tất cả */}
-          <div className="px-3.5 py-3 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2 shrink-0">
-            {/* 3 Tab Lọc */}
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setFilterType('all')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  filterType === 'all'
-                    ? 'bg-[#1565C0] text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                Tất cả ({allStudents.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterType('unassigned')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  filterType === 'unassigned'
-                    ? 'bg-[#1565C0] text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                Chưa xếp ({unassignedStudents.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterType('assigned')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  filterType === 'assigned'
-                    ? 'bg-[#1565C0] text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                Đã xếp ({assignedStudents.length})
-              </button>
-            </div>
+          <StudentListFilter<ScheduleFilter>
+            options={[
+              { value: 'all', label: 'Tất cả', count: allStudents.length },
+              { value: 'unassigned', label: 'Chưa xếp', count: unassignedStudents.length },
+              { value: 'assigned', label: 'Đã xếp', count: assignedStudents.length },
+            ]}
+            value={filterType}
+            onChange={setFilterType}
+            search={search}
+            onSearchChange={setSearch}
+          />
 
-            {/* Checkbox Chọn tất cả */}
-            {canEdit && (
-              <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer select-none shrink-0">
-                <span>Chọn tất cả</span>
-                <input
-                  type="checkbox"
-                  checked={isAllChecked}
-                  onChange={handleToggleSelectAll}
-                  className="w-4 h-4 rounded border-slate-300 text-[#1565C0] focus:ring-[#1565C0] cursor-pointer"
-                />
-              </label>
-            )}
-          </div>
-
-          {/* Chọn nhanh 10 sinh viên chưa xếp ca + số đang chọn */}
-          {canEdit && (
-            <div className="px-3.5 py-2 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleQuickSelect}
-                disabled={unassignedStudents.every(
-                  (s) => !s.canSchedule || selectedStudentIds.has(s.defenseAssignmentPublicId),
-                )}
-                className="h-7 px-2.5 rounded-lg border border-[#1565C0]/40 text-[#1565C0] hover:bg-blue-50 text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>Chọn {QUICK_SELECT_COUNT} SV</span>
-              </button>
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <span>
-                  Đang chọn: <b className="text-slate-800">{selectedStudentIds.size}</b>
-                </span>
-                {selectedStudentIds.size > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedStudentIds(new Set())}
-                    className="text-slate-400 hover:text-rose-600 font-semibold cursor-pointer"
-                  >
-                    Bỏ chọn
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Danh sách thẻ Sinh viên (Scrollable) */}
-          <div className="flex-1 overflow-y-auto p-3 space-y-2.5 divide-y-0 min-h-0 max-h-[720px] scrollbar-thin scrollbar-thumb-slate-200">
-            {filteredStudents.length === 0 ? (
-              <div className="p-8 text-center text-slate-400 text-xs italic">
-                Không có sinh viên nào trong mục này.
-              </div>
-            ) : (
-              filteredStudents.map((sv) => {
-                const isChecked = selectedStudentIds.has(
-                  sv.defenseAssignmentPublicId,
-                )
-                const isAssigned = Boolean(sv.defenseStartTime)
-                const timeParts = parseIsoParts(sv.defenseStartTime)
-                const endTimeParts = parseIsoParts(sv.defenseEndTime)
-
-                return (
-                  <div
-                    key={sv.defenseAssignmentPublicId}
-                    draggable={canEdit && sv.canSchedule}
-                    onDragStart={(e) =>
-                      handleDragStart(e, sv.defenseAssignmentPublicId)
-                    }
-                    className={`bg-white border rounded-xl p-3 shadow-2xs transition space-y-1.5 relative group ${
-                      canEdit && sv.canSchedule
-                        ? 'cursor-grab active:cursor-grabbing'
-                        : 'cursor-default'
-                    } ${
-                      isChecked
-                        ? 'border-[#1565C0] bg-blue-50/30 ring-1 ring-[#1565C0]/40'
-                        : 'border-slate-200 hover:border-[#1565C0]/70'
-                    }`}
-                  >
-                    {/* Dòng 1: Tên SV, MSSV và Checkbox */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-extrabold text-[13px] text-slate-900 truncate">
-                          {sv.studentName}
-                        </span>
-                        <span className="font-mono text-[11px] text-slate-400 font-semibold shrink-0">
-                          {sv.studentCode}
-                        </span>
-                      </div>
-                      {canEdit && (
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() =>
-                            handleToggleStudent(sv.defenseAssignmentPublicId)
-                          }
-                          className="w-4 h-4 rounded border-slate-300 text-[#1565C0] focus:ring-[#1565C0] cursor-pointer shrink-0"
-                        />
+          <StudentListBody
+            isEmpty={filteredStudents.length === 0}
+            emptyText={
+              search.trim() ? 'Không tìm thấy sinh viên nào phù hợp.' : 'Không có sinh viên nào trong mục này.'
+            }
+          >
+            {filteredStudents.map((sv) => {
+              const isAssigned = Boolean(sv.defenseStartTime)
+              const timeParts = parseIsoParts(sv.defenseStartTime)
+              const shiftLabel = isAssigned
+                ? (shifts.find((shift) => shift.id === getStudentShiftId(sv))?.name ??
+                  (timeParts ? `Chưa thuộc ca · ${formatTimeSlot(timeParts.time)}` : 'Đã xếp ca'))
+                : null
+              return (
+                <StudentListCard
+                  key={sv.defenseAssignmentPublicId}
+                  studentName={sv.studentName}
+                  studentCode={sv.studentCode}
+                  meta={scheduleData.name}
+                  topicName={sv.topicName}
+                  footer={
+                    <>
+                      <span className="text-slate-500 truncate">
+                        GVHD: <b className="text-slate-700">{sv.supervisorName || '—'}</b>
+                      </span>
+                      {!isAssigned && canEdit ? (
+                        renderSessionSelect(sv, null, 'Xếp vào ca')
+                      ) : (
+                        <ShiftBadge label={shiftLabel} />
                       )}
-                    </div>
-
-                    {/* Dòng 2: Tên đề tài */}
-                    <div
-                      className="text-[11.5px] text-slate-600 font-medium line-clamp-1 leading-snug"
-                      title={sv.topicName ?? ''}
-                    >
-                      {sv.topicName || 'Chưa có tên đề tài'}
-                    </div>
-
-                    {/* Dòng 3: GVHD và Badge Trạng thái ca */}
-                    <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
-                      <div className="text-slate-500 truncate">
-                        GVHD:{' '}
-                        <b className="text-slate-700">
-                          {sv.supervisorName || '—'}
-                        </b>
-                      </div>
-                      <div>
-                        {isAssigned ? (
-                          <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
-                            {timeParts && endTimeParts
-                              ? `${formatTimeSlot(timeParts.time)} - ${formatTimeSlot(endTimeParts.time)}`
-                              : 'Đã xếp ca'}
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded text-[10.5px] font-medium bg-slate-100 text-slate-500 border border-slate-200 shrink-0">
-                            Chưa xếp ca
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )
-              })
-            )}
-          </div>
+                    </>
+                  }
+                />
+              )
+            })}
+          </StudentListBody>
         </div>
 
         {/* ========================================== */}
         {/* CỘT PHẢI: Quản lý Ca & Danh sách SV theo Ca*/}
         {/* ========================================== */}
         <div className="lg:col-span-8 xl:col-span-8.5 bg-white border border-slate-200/90 rounded-2xl shadow-xs flex flex-col overflow-hidden min-h-[560px]">
-          {/* Header Cột Phải: Thông tin Hội đồng + Nút Đặt lại + Nút Tạo ca */}
+          {/* Header Cột Phải: Thông tin Hội đồng + Nút Tạo ca */}
           <div className="px-5 py-3.5 border-b border-slate-100 bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
             {/* Thông tin HĐ */}
             <div className="flex items-center flex-wrap gap-2 text-xs text-slate-600">
               <div className="flex items-center gap-1.5 font-extrabold text-slate-900 text-[13px]">
                 <Calendar className="w-4 h-4 text-[#1565C0]" />
-                <span>{scheduleData.code}</span>
+                <span>{scheduleData.name}</span>
               </div>
               <span className="text-slate-300">·</span>
               <div className="flex items-center gap-1 font-semibold text-slate-600">
                 <CalendarDays className="w-3.5 h-3.5 text-slate-400" />
                 <span>
-                  {formatDateSlash(scheduleData.defenseStartTime)} -{' '}
+                  {formatDateSlash(scheduleData.defenseStartTime) || 'Chưa cập nhật'} -{' '}
                   {formatDateSlash(scheduleData.defenseEndTime) ||
                     formatDateSlash(scheduleData.deadlineEndAt) ||
-                    '28/06/2026'}
+                    'Chưa cập nhật'}
                 </span>
               </div>
               <span className="text-slate-300">·</span>
               <div className="flex items-center gap-1 font-semibold text-slate-600">
                 <MapPin className="w-3.5 h-3.5 text-rose-500" />
                 <span>
-                  {scheduleData.location || 'Phòng Hội thảo 302 - Nhà T45'}
+                  {scheduleData.location || 'Chưa cập nhật phòng'}
                 </span>
               </div>
             </div>
 
-            {/* Actions: Đặt lại & Tạo ca bảo vệ */}
+            {/* Tạo ca bảo vệ (tự chia sinh viên) */}
             {canEdit && (
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleResetAllSchedule}
-                  disabled={isOperating || assignedStudents.length === 0}
-                  className="h-8.5 px-3 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 transition shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Đặt lại</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewShiftName('')
-                    setNewShiftDate(defaultCouncilDate)
-                    setNewShiftStartTime('08:00')
-                    setNewShiftEndTime('11:20')
-                    setIsCreateShiftOpen(true)
-                  }}
+                  onClick={() => setIsCreateOpen(true)}
                   disabled={isOperating}
                   className="h-8.5 px-3.5 rounded-xl bg-[#1565C0] hover:bg-[#0D47A1] text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 transition shadow-xs disabled:opacity-50"
                 >
@@ -717,7 +431,7 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
                   Hội đồng chưa có ca bảo vệ nào.
                   {canEdit && (
                     <>
-                      {' '}Bấm <b>[Tạo ca bảo vệ]</b> để tạo ca và đặt tên tùy ý.
+                      {' '}Bấm <b>[Tạo ca bảo vệ]</b>, hệ thống sẽ chia ca và xếp sinh viên tự động.
                     </>
                   )}
                 </span>
@@ -728,7 +442,7 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
             {orphanStudents.length > 0 && (
               <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-4 space-y-2">
                 <div className="text-xs font-bold text-amber-800">
-                  {orphanStudents.length} sinh viên đã xếp giờ nhưng chưa thuộc ca nào — kéo vào một ca để gom nhóm:
+                  {orphanStudents.length} sinh viên đã có giờ nhưng chưa thuộc ca nào — chọn "Chuyển ca", hoặc bấm "Tạo ca bảo vệ" để chia vào ca mới (giờ sẽ đổi theo ca):
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {orphanStudents.map((sv) => {
@@ -736,12 +450,23 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
                     return (
                       <span
                         key={sv.defenseAssignmentPublicId}
-                        draggable={canEdit && sv.canSchedule}
-                        onDragStart={(e) => handleDragStart(e, sv.defenseAssignmentPublicId)}
-                        className="px-2 py-1 rounded-lg bg-white border border-amber-200 text-[11.5px] text-slate-700 cursor-grab"
+                        className="px-2 py-1 rounded-lg bg-white border border-amber-200 text-[11.5px] text-slate-700"
                       >
                         <b>{sv.studentName}</b> ({sv.studentCode})
                         {startParts && ` · ${formatDateSlash(startParts.date)} ${formatTimeSlot(startParts.time)}`}
+                        {canEdit && <span className="ml-2">{renderSessionSelect(sv, null)}</span>}
+                        {canEdit && sv.canUnschedule && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveStudentFromShift(sv)}
+                            disabled={isOperating}
+                            aria-label={`Gỡ lịch - ${sv.studentName}`}
+                            title="Gỡ lịch bảo vệ"
+                            className="ml-1 w-6 h-6 rounded-md hover:bg-rose-100 text-slate-400 hover:text-rose-600 inline-flex items-center justify-center align-middle cursor-pointer disabled:opacity-40"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </span>
                     )
                   })}
@@ -752,25 +477,32 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
             {shifts.map((shift) => {
               const shiftStudents = allStudents
                 .filter((s) => getStudentShiftId(s) === shift.id)
-                .sort((a, b) => {
-                  if (!a.defenseStartTime) return 1
-                  if (!b.defenseStartTime) return -1
-                  return a.defenseStartTime.localeCompare(b.defenseStartTime)
-                })
+                .sort((a, b) => (a.slotOrder ?? 0) - (b.slotOrder ?? 0))
 
-              const isOver = dragOverShiftId === shift.id
+              const isExpanded = expandedShiftIds.has(shift.id)
               const iconEl = <Clock className="w-4.5 h-4.5 text-[#1565C0]" />
               const iconBgClass = 'bg-sky-50 border-sky-200'
 
               return (
                 <div
                   key={shift.id}
-                  className="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden transition"
+                  data-testid={`session-${shift.id}`}
+                  className="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden"
                 >
                   {/* Top bar của Ca */}
                   <div className="px-4 sm:px-5 py-3.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                    {/* Icon + Tên Ca + Đang xếp X SV */}
-                    <div className="flex items-center gap-3">
+                    {/* Tên ca, ngày, giờ bắt đầu, số SV; bấm để xem chi tiết */}
+                    <button
+                      type="button"
+                      onClick={() => toggleShift(shift.id)}
+                      aria-expanded={isExpanded}
+                      className="flex items-center gap-3 text-left cursor-pointer min-w-0"
+                    >
+                      {isExpanded ? (
+                        <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                      )}
                       <div
                         className={`w-9 h-9 rounded-xl border ${iconBgClass} flex items-center justify-center font-bold text-sm shrink-0`}
                       >
@@ -780,51 +512,25 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
                         <div className="font-extrabold text-[13.5px] text-slate-900">
                           {shift.name}
                         </div>
-                        <div className="text-[11px] text-slate-500 font-medium">
-                          Đang xếp: <b>{shiftStudents.length} SV</b>
+                        <div className="text-[11.5px] text-slate-600 font-medium">
+                          {formatDayOfWeekDate(shift.date)} · Bắt đầu {formatTimeSlot(shift.startTime)} ·{' '}
+                          <b>{shiftStudents.length} SV</b>
                         </div>
                       </div>
-                    </div>
+                    </button>
 
-                    {/* Ngày & Khung giờ */}
-                    <div className="flex items-center gap-2 text-xs">
-                      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700">
-                        <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                        <span>{formatDayOfWeekDate(shift.date)}</span>
-                      </div>
-                      <div className="flex items-center gap-1 text-slate-400 font-mono text-xs">
-                        <span className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold">
-                          {formatTimeSlot(shift.startTime)}
-                        </span>
-                        <span>-</span>
-                        <span className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold">
-                          {formatTimeSlot(shift.endTime)}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Hành động: Nút Gán vào Ca & Nút Xóa ca */}
+                    {/* Hành động: Sửa ca & Xóa ca */}
                     {canEdit && (
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => {
-                            if (selectedStudentIds.size === 0) {
-                              alert(
-                                'Vui lòng tích chọn ít nhất 1 sinh viên bên cột trái trước khi gán ca.',
-                              )
-                              return
-                            }
-                            handleAssignStudentsToShift(
-                              Array.from(selectedStudentIds),
-                              shift,
-                            )
-                          }}
-                          disabled={isOperating || selectedStudentIds.size === 0}
-                          className="h-8.5 px-3.5 rounded-xl bg-[#1565C0] hover:bg-[#0D47A1] text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 transition shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed"
+                          onClick={() => setEditingShift(shift)}
+                          disabled={isOperating}
+                          className="h-8.5 px-3 rounded-xl border border-slate-200 hover:border-[#1565C0]/50 hover:bg-blue-50 text-[#1565C0] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-40"
+                          aria-label={`Sửa giờ ${shift.name}`}
                         >
-                          <UserPlus className="w-3.5 h-3.5" />
-                          <span>Gán vào {shift.name}</span>
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Sửa giờ ca</span>
                         </button>
                         <button
                           type="button"
@@ -839,46 +545,24 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
                     )}
                   </div>
 
-                  {/* Drop Zone chứa danh sách sinh viên của Ca */}
-                  <div
-                    onDragOver={(e) => handleDragOver(e, shift.id)}
-                    onDragLeave={handleDragLeave}
-                    onDrop={(e) => handleDrop(e, shift)}
-                    className={`p-3.5 sm:p-4 min-h-[90px] transition ${
-                      isOver
-                        ? 'bg-blue-50/70 ring-2 ring-[#1565C0]/40 rounded-b-2xl'
-                        : ''
-                    }`}
-                  >
+                  {/* Danh sách sinh viên của Ca */}
+                  {isExpanded && (
+                  <div className="p-3.5 sm:p-4">
                     {shiftStudents.length === 0 ? (
                       <div className="border-2 border-dashed border-slate-200 rounded-xl p-6 text-center text-slate-400 text-xs flex items-center justify-center gap-2">
                         <Inbox className="w-4 h-4 text-slate-300" />
                         <span>
-                          Chưa có SV nào. Tích chọn SV bên trái rồi bấm{' '}
-                          <b>[Gán vào {shift.name}]</b> hoặc kéo thả vào đây.
+                          Chưa có SV nào. Dùng <b>[Chuyển ca]</b> ở ca khác hoặc{' '}
+                          <b>[Xếp vào ca]</b> ở danh sách bên trái.
                         </span>
                       </div>
                     ) : (
                       <div className="space-y-2">
                         {shiftStudents.map((sv, sIdx) => {
-                          const startParts = parseIsoParts(sv.defenseStartTime)
-                          const endParts = parseIsoParts(sv.defenseEndTime)
-
                           return (
                             <div
                               key={sv.defenseAssignmentPublicId}
-                              draggable={canEdit && sv.canSchedule}
-                              onDragStart={(e) =>
-                                handleDragStart(
-                                  e,
-                                  sv.defenseAssignmentPublicId,
-                                )
-                              }
-                              className={`bg-slate-50 border border-slate-200/90 rounded-xl p-3 flex items-center justify-between gap-3 hover:bg-white hover:border-[#1565C0] hover:shadow-2xs transition group ${
-                                canEdit && sv.canSchedule
-                                  ? 'cursor-grab active:cursor-grabbing'
-                                  : 'cursor-default'
-                              }`}
+                              className="bg-slate-50 border border-slate-200/90 rounded-xl p-3 flex items-center justify-between gap-3 hover:bg-white hover:border-[#1565C0] hover:shadow-2xs transition group"
                             >
                               <div className="flex items-center gap-3 min-w-0">
                                 <span className="w-6 h-6 rounded-lg bg-blue-100 text-[#1565C0] text-xs font-extrabold flex items-center justify-center shrink-0">
@@ -892,12 +576,6 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
                                     <span className="font-mono text-xs text-slate-500 shrink-0">
                                       ({sv.studentCode})
                                     </span>
-                                    {startParts && endParts && (
-                                      <span className="px-2 py-0.5 rounded bg-blue-50 text-[#1565C0] font-mono text-[11px] font-bold border border-blue-200 shrink-0">
-                                        {formatTimeSlot(startParts.time)} -{' '}
-                                        {formatTimeSlot(endParts.time)}
-                                      </span>
-                                    )}
                                     {sv.room && (
                                       <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10.5px] border border-slate-200">
                                         {sv.room}
@@ -916,9 +594,10 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
                                 </div>
                               </div>
 
-                              {/* Hành động sửa ca & gỡ ca */}
+                              {/* Hành động chuyển ca, sửa & gỡ */}
                               {canEdit && (
                                 <div className="flex items-center gap-1 shrink-0">
+                                  {renderSessionSelect(sv, sv.sessionPublicId ?? null)}
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -950,6 +629,7 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
                       </div>
                     )}
                   </div>
+                  )}
                 </div>
               )
             })}
@@ -957,92 +637,50 @@ export const DefenseScheduleBoard: React.FC<DefenseScheduleBoardProps> = ({
         </div>
       </div>
 
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        title={pendingConfirm?.title ?? ''}
+        description={pendingConfirm?.description ?? ''}
+        confirmLabel={pendingConfirm?.confirmLabel}
+        isPending={unscheduleMutation.isPending || deleteSessionMutation.isPending}
+        onConfirm={() => pendingConfirm?.onConfirm()}
+        onCancel={() => setPendingConfirm(null)}
+      />
+
       {/* Modal Sửa ca bảo vệ cho sinh viên */}
       <ScheduleDefenseSlotDialog
         open={isEditDialogOpen}
         onOpenChange={setIsEditDialogOpen}
         councilPublicId={councilPublicId}
         student={editingStudent}
+        sessions={shifts}
         defaultRoom={scheduleData.location}
-        councilStartTime={scheduleData.defenseStartTime}
-        councilEndTime={scheduleData.defenseEndTime}
-        deadlineStartAt={scheduleData.deadlineStartAt}
-        deadlineEndAt={scheduleData.deadlineEndAt}
       />
 
-      {/* Modal Tạo ca bảo vệ mới */}
-      <Dialog open={isCreateShiftOpen} onOpenChange={setIsCreateShiftOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <PlusCircle className="w-5 h-5 text-[#1565C0]" />
-              <span>Tạo ca bảo vệ mới</span>
-            </DialogTitle>
-            <DialogDescription className="text-xs text-slate-500">
-              Thêm khối ca bảo vệ vào Hội đồng để phân công sinh viên.
-            </DialogDescription>
-          </DialogHeader>
+      {isCreateOpen && (
+        <AutoSessionDialog
+          councilPublicId={councilPublicId}
+          students={autoCandidates}
+          existingSessions={shifts.map(toSessionRequest)}
+          councilStartTime={scheduleData.defenseStartTime}
+          councilEndTime={scheduleData.defenseEndTime}
+          defaultDate={defaultCouncilDate}
+          onClose={() => setIsCreateOpen(false)}
+        />
+      )}
 
-          <div className="space-y-3.5 pt-1">
-            <FormField label="Tên ca bảo vệ" required>
-              <Input
-                type="text"
-                value={newShiftName}
-                onChange={(e) => setNewShiftName(e.target.value)}
-                placeholder="Ví dụ: Ca 1, Ca phòng 302, Ca ngày 25/06..."
-                className="w-full text-xs"
-              />
-            </FormField>
-
-            <FormField label="Ngày diễn ra" required>
-              <Input
-                type="date"
-                value={newShiftDate}
-                onChange={(e) => setNewShiftDate(e.target.value)}
-                className="w-full text-xs"
-              />
-            </FormField>
-
-            <div className="grid grid-cols-2 gap-3">
-              <FormField label="Giờ bắt đầu" required>
-                <Input
-                  type="time"
-                  value={newShiftStartTime}
-                  onChange={(e) => setNewShiftStartTime(e.target.value)}
-                  className="w-full text-xs"
-                />
-              </FormField>
-              <FormField label="Giờ kết thúc" required>
-                <Input
-                  type="time"
-                  value={newShiftEndTime}
-                  onChange={(e) => setNewShiftEndTime(e.target.value)}
-                  className="w-full text-xs"
-                />
-              </FormField>
-            </div>
-          </div>
-
-          <DialogFooter className="pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setIsCreateShiftOpen(false)}
-              className="text-xs"
-            >
-              Hủy
-            </Button>
-            <Button
-              type="button"
-              onClick={handleConfirmCreateShift}
-              disabled={!newShiftName.trim() || createSessionMutation.isPending}
-              className="text-xs bg-[#1565C0] hover:bg-[#0D47A1] text-white"
-            >
-              Tạo ca
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {editingShift && (
+        <EditSessionDialog
+          councilPublicId={councilPublicId}
+          sessionPublicId={editingShift.id}
+          initial={toSessionRequest(editingShift)}
+          otherSessions={shifts.filter((shift) => shift.id !== editingShift.id).map(toSessionRequest)}
+          councilStartTime={scheduleData.defenseStartTime}
+          councilEndTime={scheduleData.defenseEndTime}
+          studentCount={allStudents.filter((s) => s.sessionPublicId === editingShift.id).length}
+          onClose={() => setEditingShift(null)}
+        />
+      )}
     </div>
   )
 }

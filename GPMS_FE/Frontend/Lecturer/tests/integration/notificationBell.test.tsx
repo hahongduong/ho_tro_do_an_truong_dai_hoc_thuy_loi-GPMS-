@@ -47,7 +47,7 @@ afterEach(() => {
 })
 
 describe('NotificationBell', () => {
-  it('hiện số chưa đọc; mở chuông → đánh dấu tất cả đã đọc, số biến mất', async () => {
+  it('hiện số chưa đọc; mở chuông chưa gọi PATCH, đóng chuông → đánh dấu tất cả đã đọc, số biến mất', async () => {
     // "Server" giả: sau PATCH thì mọi thông báo đều đã đọc
     let serverData = [read, unread]
     vi.spyOn(notificationService, 'getAll').mockImplementation(async () => serverData)
@@ -59,21 +59,39 @@ describe('NotificationBell', () => {
     const bell = await screen.findByRole('button', { name: 'Thông báo (1 chưa đọc)' })
     await userEvent.click(bell)
 
-    expect(markAllRead).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('button', { name: 'Thông báo' })).toBeInTheDocument()
+    // Đang xem danh sách: chưa đánh dấu, số vẫn còn
+    expect(markAllRead).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Thông báo (1 chưa đọc)' })).toBeInTheDocument()
     // Mới nhất lên đầu
     const items = screen.getAllByRole('listitem')
     expect(items[0]).toHaveTextContent('Đề tài A đã được duyệt')
     expect(items[1]).toHaveTextContent('Lịch bảo vệ đã cập nhật')
+
+    // Đóng bằng cách bấm lại chuông
+    await userEvent.click(bell)
+    expect(markAllRead).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('button', { name: 'Thông báo' })).toBeInTheDocument()
   })
 
-  it('không có thông báo chưa đọc → mở chuông không gọi PATCH', async () => {
+  it('đóng bằng Esc hoặc bấm ra ngoài cũng đánh dấu đã đọc', async () => {
+    vi.spyOn(notificationService, 'getAll').mockResolvedValue([unread])
+    const markAllRead = vi.spyOn(notificationService, 'markAllRead').mockResolvedValue()
+    renderBell()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Thông báo (1 chưa đọc)' }))
+    await userEvent.keyboard('{Escape}')
+    expect(markAllRead).toHaveBeenCalledTimes(1)
+  })
+
+  it('không có thông báo chưa đọc → mở rồi đóng chuông không gọi PATCH', async () => {
     vi.spyOn(notificationService, 'getAll').mockResolvedValue([read])
     const markAllRead = vi.spyOn(notificationService, 'markAllRead')
     renderBell()
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Thông báo' }))
+    const bell = await screen.findByRole('button', { name: 'Thông báo' })
+    await userEvent.click(bell)
     expect(await screen.findByText('Lịch bảo vệ đã cập nhật')).toBeInTheDocument()
+    await userEvent.click(bell)
     expect(markAllRead).not.toHaveBeenCalled()
   })
 
@@ -85,7 +103,9 @@ describe('NotificationBell', () => {
     vi.spyOn(notificationService, 'markAllRead').mockRejectedValue(new ApiError('Lỗi máy chủ', 500, undefined, 500))
     renderBell()
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Thông báo (1 chưa đọc)' }))
+    const bell = await screen.findByRole('button', { name: 'Thông báo (1 chưa đọc)' })
+    await userEvent.click(bell)
+    await userEvent.click(bell)
     expect(await screen.findByRole('button', { name: 'Thông báo (1 chưa đọc)' })).toBeInTheDocument()
   })
 

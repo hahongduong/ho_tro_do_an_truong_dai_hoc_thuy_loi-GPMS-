@@ -1,9 +1,10 @@
 import { apiClient, API_ENDPOINTS } from '@/shared/api'
 import type { ApiResponse } from '@/shared/types'
 import type {
+  AutoDefenseSessionsRequest,
   CouncilDefenseSchedule,
-  DefenseSessionRequest,
   ScheduleDefenseSlotRequest,
+  UpdateDefenseSessionRequest,
 } from '../types'
 
 export const defenseScheduleService = {
@@ -47,17 +48,31 @@ export const defenseScheduleService = {
     return res.data.data
   },
 
-  // 4. POST /defense-council/{councilPublicId}/defense-session
-  createDefenseSession: async (
+  // PUT /defense-council/{councilPublicId}/defense-session/{sessionPublicId}
+  updateDefenseSession: async (
     councilPublicId: string,
-    data: DefenseSessionRequest,
+    sessionPublicId: string,
+    data: UpdateDefenseSessionRequest,
   ): Promise<void> => {
-    const res = await apiClient.post<ApiResponse<void>>(
-      API_ENDPOINTS.defenseSchedule.createSession(councilPublicId),
+    const res = await apiClient.put<ApiResponse<void>>(
+      API_ENDPOINTS.defenseSchedule.updateSession(councilPublicId, sessionPublicId),
       data,
       { skipErrorToast: true },
     )
     return res.data.data
+  },
+
+  // POST /defense-council/{councilPublicId}/defense-session/auto – tất cả hoặc không; trả message của BE
+  autoCreateSessions: async (
+    councilPublicId: string,
+    data: AutoDefenseSessionsRequest,
+  ): Promise<string | undefined> => {
+    const res = await apiClient.post<ApiResponse<void>>(
+      API_ENDPOINTS.defenseSchedule.autoSessions(councilPublicId),
+      data,
+      { skipErrorToast: true },
+    )
+    return res.data.message
   },
 
   // 5. DELETE /defense-session/{sessionPublicId}

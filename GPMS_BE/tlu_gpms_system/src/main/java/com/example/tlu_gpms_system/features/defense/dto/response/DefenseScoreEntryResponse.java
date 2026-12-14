@@ -1,5 +1,6 @@
 package com.example.tlu_gpms_system.features.defense.dto.response;
 
+import java.util.UUID;
 import com.example.tlu_gpms_system.features.defense.enums.CouncilMemberRole;
 import com.example.tlu_gpms_system.features.defense.enums.DefenseScoreGroup;
 import com.example.tlu_gpms_system.features.defense.enums.ScoreEntryStatus;
@@ -27,6 +28,8 @@ public class DefenseScoreEntryResponse {
 
     Integer order;
     CouncilMemberRole role;
+    // Mã định danh giảng viên chấm, dùng mở đúng phiếu (không dựa vào vị trí trên bảng hay tên)
+    UUID graderPublicId;
     String teacherName;
     BigDecimal score;
     ScoreEntryStatus status;

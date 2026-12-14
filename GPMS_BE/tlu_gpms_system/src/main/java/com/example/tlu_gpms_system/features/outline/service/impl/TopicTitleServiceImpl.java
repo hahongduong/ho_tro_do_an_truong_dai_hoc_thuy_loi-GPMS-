@@ -1,6 +1,7 @@
 package com.example.tlu_gpms_system.features.outline.service.impl;
 
 import com.example.tlu_gpms_system.common.enums.SemesterStatus;
+import com.example.tlu_gpms_system.common.utils.mail.impl.SendGridMailService;
 import com.example.tlu_gpms_system.configuration.exception.AppException;
 import com.example.tlu_gpms_system.configuration.exception.ErrorCode;
 import com.example.tlu_gpms_system.features.account.entity.Account;
@@ -28,19 +29,33 @@ import com.example.tlu_gpms_system.features.outline.service.helper.OutlineDeadli
 import com.example.tlu_gpms_system.features.semester.entity.Semester;
 import com.example.tlu_gpms_system.features.semester.service.SemesterService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class TopicTitleServiceImpl implements TopicTitleService {
 
     /** Tên mốc dùng chung SV_CHINH_SUA_NOP_LAI_DE_CUONG khi hiển thị trong thông báo lỗi */
     private static final String TITLE_DEADLINE_LABEL = "nộp đề cương và cập nhật tên đề tài";
+    private static final String INITIAL_TITLE_MAIL_TITLE =
+            "[TLU GPMS] Thông báo yêu cầu chốt tên đề tài mới";
+    private static final String CHANGE_TITLE_MAIL_TITLE =
+            "[TLU GPMS] Thông báo yêu cầu đổi tên đề tài";
+    private static final String REVIEW_TITLE_MAIL_TITLE =
+            "[TLU GPMS] Thông báo kết quả duyệt tên đề tài";
+    private static final String EXPIRED_TITLE_MAIL_TITLE =
+            "[TLU GPMS] Thông báo đình chỉ đồ án do quá hạn chốt tên đề tài";
 
     private final TopicTitleHistoryRepository topicTitleHistoryRepository;
     private final ThesisTopicRepository thesisTopicRepository;
@@ -50,6 +65,7 @@ public class TopicTitleServiceImpl implements TopicTitleService {
     private final SemesterService semesterService;
     private final DeadlineCheckService deadlineCheckService;
     private final NotificationService notificationService;
+    private final SendGridMailService sendGridMailService;
 
     // =========================================================
     // 1. SINH VIÊN CHỐT TÊN ĐỀ TÀI LẦN ĐẦU (GIAI ĐOẠN 2)
@@ -108,8 +124,9 @@ public class TopicTitleServiceImpl implements TopicTitleService {
 
         topicTitleHistoryRepository.save(history);
 
-        // Gửi thông báo SSE đến GVHD chính
+        // Gửi thông báo SSE và email đến GVHD chính
         notifySupervisor(topic, "Sinh viên " + getStudentName(topic) + " đã gửi tên đề tài chính thức chờ bạn xác nhận.");
+        sendTopicTitleRequestMailToSupervisor(topic, null, normalizedName, false);
     }
 
     // =========================================================
@@ -174,8 +191,9 @@ public class TopicTitleServiceImpl implements TopicTitleService {
 
         topicTitleHistoryRepository.save(history);
 
-        // Gửi thông báo SSE đến GVHD chính
+        // Gửi thông báo SSE và email đến GVHD chính
         notifySupervisor(topic, "Sinh viên " + getStudentName(topic) + " đã gửi yêu cầu xin đổi tên đề tài.");
+        sendTopicTitleRequestMailToSupervisor(topic, topic.getName(), normalizedName, true);
     }
 
     // =========================================================
@@ -384,9 +402,9 @@ public class TopicTitleServiceImpl implements TopicTitleService {
                     deadlineCheckService.getSvNopDeCuongDeadline(semester.getId());
 
             boolean isSubmissionClosed = deadlineOpt
-                    .filter(d -> d.getStartDate() != null && d.getEndDate() != null)
+                    .filter(d -> d.getStartDate() != null)
                     .map(d -> !now.isBefore(d.getStartDate())
-                            && (now.isAfter(d.getEndDate())
+                            && (d.isEndedAt(now)
                             || d.getStatus() == DeadlineStatus.EXTENDED
                             || d.getStatus() == DeadlineStatus.COMPLETED))
                     .orElse(false);
@@ -430,10 +448,21 @@ public class TopicTitleServiceImpl implements TopicTitleService {
         if (topic.getStudent() == null || topic.getStudent().getAccount() == null) {
             return;
         }
-        notificationService.pushNotification(
-                "Đã hết hạn chốt tên đề tài. Đồ án của bạn đã bị đình chỉ do không chốt tên đề tài đúng hạn.",
-                topic.getStudent().getAccount()
-        );
+        String message = "Đã hết hạn chốt tên đề tài. Đồ án của bạn đã bị đình chỉ do không chốt tên đề tài đúng hạn.";
+        Account studentAccount = topic.getStudent().getAccount();
+        notificationService.pushNotification(message, studentAccount);
+
+        if (StringUtils.hasText(studentAccount.getEmail())) {
+            String studentName = getStudentName(topic);
+            StringBuilder content = new StringBuilder();
+            content.append("Xin chào ").append(studentName).append(",\n\n");
+            content.append(message).append("\n");
+            if (topic.getSemester() != null && StringUtils.hasText(topic.getSemester().getName())) {
+                content.append("Học kỳ: ").append(topic.getSemester().getName()).append("\n");
+            }
+            content.append("\nVui lòng đăng nhập hệ thống TLU GPMS để xem chi tiết.");
+            sendMailAfterCommit(EXPIRED_TITLE_MAIL_TITLE, content.toString(), List.of(studentAccount.getEmail()));
+        }
     }
 
     /**
@@ -442,8 +471,7 @@ public class TopicTitleServiceImpl implements TopicTitleService {
     private SemesterDeadline getConfiguredConfirmationDeadline(Long semesterId) {
         Optional<SemesterDeadline> deadlineOpt = deadlineCheckService.getSvNopDeCuongDeadline(semesterId);
         if (deadlineOpt.isEmpty()
-                || deadlineOpt.get().getStartDate() == null
-                || deadlineOpt.get().getEndDate() == null) {
+                || deadlineOpt.get().getStartDate() == null) {
             throw new AppException(
                     ErrorCode.TOPIC_CONFIRMATION_DEADLINE_NOT_FOUND,
                     "Chưa cấu hình thời hạn " + TITLE_DEADLINE_LABEL + " cho học kỳ này"
@@ -458,7 +486,7 @@ public class TopicTitleServiceImpl implements TopicTitleService {
 
         // Đồng bộ với luồng nộp đề cương: chỉ mở cho sinh viên khi ở trong [startDate, endDate] và không ở trạng thái EXTENDED / COMPLETED
         if (now.isBefore(deadline.getStartDate())
-                || now.isAfter(deadline.getEndDate())
+                || deadline.isEndedAt(now)
                 || deadline.getStatus() == DeadlineStatus.EXTENDED
                 || deadline.getStatus() == DeadlineStatus.COMPLETED) {
             throw new AppException(
@@ -478,7 +506,7 @@ public class TopicTitleServiceImpl implements TopicTitleService {
             );
         }
 
-        if (now.isAfter(deadline.getEndDate()) || deadline.getStatus() == DeadlineStatus.COMPLETED) {
+        if (deadline.isEndedAt(now) || deadline.getStatus() == DeadlineStatus.COMPLETED) {
             String targetAction = isInitialConfirmation ? "tên đề tài" : "yêu cầu đổi tên đề tài";
             throw new AppException(
                     ErrorCode.TOPIC_CONFIRMATION_GRADING_CLOSED,
@@ -569,9 +597,91 @@ public class TopicTitleServiceImpl implements TopicTitleService {
 
     private void notifyStudent(ThesisTopic topic, TopicTitleHistory history, TopicTitleChangeStatus decision) {
         if (topic.getStudent() != null && topic.getStudent().getAccount() != null) {
+            Account studentAccount = topic.getStudent().getAccount();
             String decisionStr = decision == TopicTitleChangeStatus.APPROVED ? "được phê duyệt" : "bị từ chối";
             String msg = "Yêu cầu tên đề tài \"" + history.getNewName() + "\" của bạn đã " + decisionStr + ".";
-            notificationService.pushNotification(msg, topic.getStudent().getAccount());
+            notificationService.pushNotification(msg, studentAccount);
+
+            if (StringUtils.hasText(studentAccount.getEmail())) {
+                String studentName = getStudentName(topic);
+                StringBuilder content = new StringBuilder();
+                content.append("Xin chào ").append(studentName).append(",\n\n");
+                content.append(msg).append("\n");
+                if (topic.getSemester() != null && StringUtils.hasText(topic.getSemester().getName())) {
+                    content.append("Học kỳ: ").append(topic.getSemester().getName()).append("\n");
+                }
+                content.append("\nVui lòng đăng nhập hệ thống TLU GPMS để xem chi tiết.");
+                sendMailAfterCommit(REVIEW_TITLE_MAIL_TITLE, content.toString(), List.of(studentAccount.getEmail()));
+            }
+        }
+    }
+
+    private void sendTopicTitleRequestMailToSupervisor(
+            ThesisTopic topic,
+            String oldName,
+            String newName,
+            boolean isChangeRequest
+    ) {
+        if (topic.getLecturer() == null
+                || topic.getLecturer().getAccount() == null
+                || !StringUtils.hasText(topic.getLecturer().getAccount().getEmail())) {
+            return;
+        }
+
+        Account supervisorAccount = topic.getLecturer().getAccount();
+        String supervisorName = topicTitleMapping.formatFullName(supervisorAccount);
+        String studentName = getStudentName(topic);
+        String studentCode = topic.getStudent() != null ? topic.getStudent().getStudentCode() : null;
+
+        StringBuilder content = new StringBuilder();
+        content.append(StringUtils.hasText(supervisorName)
+                ? "Kính gửi Thầy/Cô " + supervisorName + ",\n\n"
+                : "Kính gửi Thầy/Cô,\n\n");
+        content.append("Sinh viên ").append(studentName);
+        if (StringUtils.hasText(studentCode)) {
+            content.append(" (").append(studentCode).append(")");
+        }
+        content.append(isChangeRequest
+                ? " đã gửi yêu cầu xin đổi tên đề tài chờ Thầy/Cô xem xét"
+                : " đã gửi tên đề tài chính thức chờ Thầy/Cô xác nhận");
+        if (topic.getSemester() != null && StringUtils.hasText(topic.getSemester().getName())) {
+            content.append(" trong học kỳ ").append(topic.getSemester().getName());
+        }
+        content.append(".\n");
+        if (isChangeRequest && StringUtils.hasText(oldName)) {
+            content.append("Tên đề tài hiện tại: ").append(oldName).append("\n");
+            content.append("Tên đề tài đề xuất mới: ").append(newName).append("\n");
+        } else if (StringUtils.hasText(newName)) {
+            content.append("Tên đề tài đề xuất: ").append(newName).append("\n");
+        }
+        content.append("\nVui lòng đăng nhập hệ thống TLU GPMS để xem chi tiết và phê duyệt.");
+
+        String mailTitle = isChangeRequest ? CHANGE_TITLE_MAIL_TITLE : INITIAL_TITLE_MAIL_TITLE;
+        sendMailAfterCommit(mailTitle, content.toString(), List.of(supervisorAccount.getEmail()));
+    }
+
+    private void sendMailAfterCommit(String title, String content, List<String> recipientEmails) {
+        if (sendGridMailService == null || recipientEmails == null || recipientEmails.isEmpty()) {
+            return;
+        }
+
+        Runnable sendMail = () -> CompletableFuture.runAsync(() -> {
+            try {
+                sendGridMailService.sendBulk(title, content, recipientEmails);
+            } catch (Exception e) {
+                log.error("Gửi mail thông báo tên đề tài thất bại: {}", e.getMessage());
+            }
+        });
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendMail.run();
+                }
+            });
+        } else {
+            sendMail.run();
         }
     }
 }

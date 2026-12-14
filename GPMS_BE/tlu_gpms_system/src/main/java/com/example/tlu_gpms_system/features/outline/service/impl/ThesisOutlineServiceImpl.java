@@ -3,6 +3,7 @@ package com.example.tlu_gpms_system.features.outline.service.impl;
 import com.example.tlu_gpms_system.common.enums.SemesterStatus;
 import com.example.tlu_gpms_system.common.utils.cloudinary.CloudinaryFunction;
 import com.example.tlu_gpms_system.common.utils.file.DocumentFileValidator;
+import com.example.tlu_gpms_system.common.utils.mail.impl.SendGridMailService;
 import com.example.tlu_gpms_system.configuration.exception.AppException;
 import com.example.tlu_gpms_system.configuration.exception.ErrorCode;
 import com.example.tlu_gpms_system.features.account.entity.Account;
@@ -34,24 +35,40 @@ import com.example.tlu_gpms_system.features.outline.service.helper.OutlineDeadli
 import com.example.tlu_gpms_system.features.semester.entity.Semester;
 import com.example.tlu_gpms_system.features.semester.service.SemesterService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ThesisOutlineServiceImpl implements ThesisOutlineService {
 
     private static final String DISQUALIFY_REASON_OUTLINE = "Không hoàn thành phê duyệt đề cương đúng hạn";
+    private static final String OUTLINE_SUBMITTED_MAIL_TITLE =
+            "[TLU GPMS] Thông báo sinh viên nộp đề cương tốt nghiệp";
+    private static final String OUTLINE_REVIEWED_MAIL_TITLE =
+            "[TLU GPMS] Thông báo kết quả thẩm định đề cương";
+    private static final String OUTLINE_ADVISOR_FEEDBACK_MAIL_TITLE =
+            "[TLU GPMS] Thông báo góp ý đề cương từ giảng viên hướng dẫn";
+    private static final String OUTLINE_EXPIRED_MAIL_TITLE =
+            "[TLU GPMS] Thông báo đình chỉ đồ án do quá hạn nộp đề cương";
 
     private final ThesisOutlineRepository thesisOutlineRepository;
     private final ThesisOutlineHistoryRepository thesisOutlineHistoryRepository;
@@ -64,6 +81,7 @@ public class ThesisOutlineServiceImpl implements ThesisOutlineService {
     private final DeadlineCheckService deadlineCheckService;
     private final NotificationService notificationService;
     private final CloudinaryFunction cloudinaryFunction;
+    private final SendGridMailService sendGridMailService;
 
     // =========================================================
     // 1. SINH VIÊN NỘP / NỘP LẠI ĐỀ CƯƠNG (PHA 2)
@@ -116,7 +134,8 @@ public class ThesisOutlineServiceImpl implements ThesisOutlineService {
         }
 
         LocalDateTime now = LocalDateTime.now();
-        SemesterDeadline deadline = getConfiguredOutlineDeadline(semester.getId(), outline);
+        // Nộp đề cương: không kiểm tra giờ bắt đầu, mốc chưa thiết lập / chưa đặt giờ kết thúc thì không chặn
+        SemesterDeadline deadline = findOutlineDeadline(semester.getId(), outline);
         validateSubmissionWindowOpen(deadline, now);
 
         // Upload file đề cương lên Cloudinary (chỉ nhận .doc, .docx, .pdf dưới 10 MB)
@@ -209,6 +228,7 @@ public class ThesisOutlineServiceImpl implements ThesisOutlineService {
                     "Sinh viên " + getStudentName(topic) + " đã nộp đề cương chờ bạn thẩm định.",
                     assignedReviewer.getAccount()
             );
+            sendOutlineSubmittedMailToReviewer(assignedReviewer, topic, resolvedTitle, normalizedNote);
         }
     }
 
@@ -340,6 +360,7 @@ public class ThesisOutlineServiceImpl implements ThesisOutlineService {
                     "GVHD đã nhận xét đề cương của bạn.",
                     topic.getStudent().getAccount()
             );
+            sendAdvisorFeedbackMailToStudent(topic, outline.getTitle(), trimmedFeedback);
         }
     }
 
@@ -399,14 +420,29 @@ public class ThesisOutlineServiceImpl implements ThesisOutlineService {
         List<ThesisOutline> outlines = thesisOutlineRepository
                 .findForSupervisorView(teacher.getId(), semester.getPublicId(), status);
 
-        return outlines.stream()
+        List<ThesisOutlineResponse> responses = new ArrayList<>(outlines.stream()
                 .map(o -> thesisOutlineMapping.toResponse(
                         o,
                         null,
                         false,
                         isMainSupervisor(o.getThesisTopic(), teacher)
                 ))
-                .toList();
+                .toList());
+
+        // Không lọc theo trạng thái: thêm cả sinh viên chưa có bản ghi đề cương (chưa nộp, chưa phân công GVNX)
+        // để GVHD thấy đủ danh sách sinh viên mình hướng dẫn. Các dòng này không có publicId đề cương.
+        if (status == null) {
+            Set<Long> topicIdsWithOutline = outlines.stream()
+                    .map(o -> o.getThesisTopic().getId())
+                    .collect(Collectors.toSet());
+            thesisTopicRepository.findForSupervisorInSemester(teacher.getId(), semester.getPublicId())
+                    .stream()
+                    .filter(topic -> !topicIdsWithOutline.contains(topic.getId()))
+                    .map(topic -> thesisOutlineMapping.toResponseFromTopicAndDeadline(topic, null))
+                    .forEach(responses::add);
+        }
+
+        return responses;
     }
 
     @Override
@@ -496,10 +532,13 @@ public class ThesisOutlineServiceImpl implements ThesisOutlineService {
                 thesisTopicRepository.save(topic);
 
                 if (topic.getStudent() != null && topic.getStudent().getAccount() != null) {
+                    String expiredMessage =
+                            "Đã hết hạn nộp đề cương. Đồ án của bạn đã bị đình chỉ do không hoàn thành phê duyệt đề cương đúng hạn.";
                     notificationService.pushNotification(
-                            "Đã hết hạn nộp đề cương. Đồ án của bạn đã bị đình chỉ do không hoàn thành phê duyệt đề cương đúng hạn.",
+                            expiredMessage,
                             topic.getStudent().getAccount()
                     );
+                    sendStudentOutlineMail(topic, OUTLINE_EXPIRED_MAIL_TITLE, expiredMessage, null, null);
                 }
             }
         }
@@ -544,19 +583,29 @@ public class ThesisOutlineServiceImpl implements ThesisOutlineService {
     }
 
     private SemesterDeadline getConfiguredOutlineDeadline(Long semesterId, ThesisOutline outline) {
-        SemesterDeadline deadline = outline != null ? outline.getDeadline() : null;
-        if (deadline == null) {
-            deadline = deadlineCheckService.getSvNopDeCuongDeadline(semesterId).orElse(null);
-        }
-        if (deadline == null || deadline.getStartDate() == null || deadline.getEndDate() == null) {
+        SemesterDeadline deadline = findOutlineDeadline(semesterId, outline);
+        if (deadline == null || deadline.getStartDate() == null) {
             throw new AppException(ErrorCode.OUTLINE_DEADLINE_NOT_FOUND);
         }
         return deadline;
     }
 
+    // Mốc nộp đề cương gắn với đề cương, chưa có thì lấy mốc của học kỳ; có thể null (chưa thiết lập)
+    private SemesterDeadline findOutlineDeadline(Long semesterId, ThesisOutline outline) {
+        SemesterDeadline deadline = outline != null ? outline.getDeadline() : null;
+        if (deadline == null) {
+            deadline = deadlineCheckService.getSvNopDeCuongDeadline(semesterId).orElse(null);
+        }
+        return deadline;
+    }
+
+    // Sinh viên nộp đề cương: không kiểm tra giờ bắt đầu; chỉ chặn khi đã quá giờ kết thúc (nếu có)
+    // hoặc mốc đang gia hạn chấm (EXTENDED) / đã đóng (COMPLETED)
     private void validateSubmissionWindowOpen(SemesterDeadline deadline, LocalDateTime now) {
-        if (now.isBefore(deadline.getStartDate())
-                || now.isAfter(deadline.getEndDate())
+        if (deadline == null) {
+            return;
+        }
+        if (deadline.isEndedAt(now)
                 || deadline.getStatus() == DeadlineStatus.EXTENDED
                 || deadline.getStatus() == DeadlineStatus.COMPLETED) {
             throw new AppException(ErrorCode.OUTLINE_SUBMISSION_DEADLINE_CLOSED);
@@ -567,7 +616,9 @@ public class ThesisOutlineServiceImpl implements ThesisOutlineService {
         if (now.isBefore(deadline.getStartDate())) {
             throw new AppException(ErrorCode.OUTLINE_SUBMISSION_DEADLINE_CLOSED);
         }
-        if (now.isAfter(deadline.getEndDate()) || deadline.getStatus() == DeadlineStatus.COMPLETED) {
+        // Hạn chấm = giờ kết thúc mốc, không có ân hạn: hết hạn là GV không chấm được nữa,
+        // TBM gia hạn chấm (EXTENDED, lùi ngày kết thúc) nếu cần
+        if (deadline.isEndedAt(now) || deadline.getStatus() == DeadlineStatus.COMPLETED) {
             throw new AppException(ErrorCode.OUTLINE_GRADING_CLOSED);
         }
     }
@@ -579,6 +630,7 @@ public class ThesisOutlineServiceImpl implements ThesisOutlineService {
     ) {
         validateGradingWindowOpen(deadline, now);
 
+        // TBM gia hạn chấm: SV không sửa được nữa, nên GV chỉ chốt kết quả cuối cùng ĐẠT / KHÔNG ĐẠT
         if (deadline.getStatus() == DeadlineStatus.EXTENDED) {
             if (decision != OutlineStatus.APPROVED && decision != OutlineStatus.REJECTED) {
                 throw new AppException(ErrorCode.OUTLINE_DECISION_INVALID_IN_GRADING_PERIOD);
@@ -592,9 +644,9 @@ public class ThesisOutlineServiceImpl implements ThesisOutlineService {
 
     private boolean isStudentSubmissionClosed(Optional<SemesterDeadline> deadlineOpt, LocalDateTime now) {
         return deadlineOpt
-                .filter(d -> d.getStartDate() != null && d.getEndDate() != null)
+                .filter(d -> d.getStartDate() != null)
                 .map(d -> !now.isBefore(d.getStartDate())
-                        && (now.isAfter(d.getEndDate())
+                        && (d.isEndedAt(now)
                         || d.getStatus() == DeadlineStatus.EXTENDED
                         || d.getStatus() == DeadlineStatus.COMPLETED))
                 .orElse(false);
@@ -628,6 +680,118 @@ public class ThesisOutlineServiceImpl implements ThesisOutlineService {
                     ? baseMessage + " Nhận xét: " + feedback
                     : baseMessage;
             notificationService.pushNotification(message, topic.getStudent().getAccount());
+            sendStudentOutlineMail(topic, OUTLINE_REVIEWED_MAIL_TITLE, baseMessage, topic.getName(), feedback);
+        }
+    }
+
+    private void sendOutlineSubmittedMailToReviewer(
+            Teacher reviewer,
+            ThesisTopic topic,
+            String outlineTitle,
+            String submissionNote
+    ) {
+        if (reviewer == null
+                || reviewer.getAccount() == null
+                || !StringUtils.hasText(reviewer.getAccount().getEmail())) {
+            return;
+        }
+
+        Account reviewerAccount = reviewer.getAccount();
+        String reviewerName = thesisOutlineMapping.formatFullName(reviewerAccount);
+        String studentName = getStudentName(topic);
+        String studentCode = topic.getStudent() != null ? topic.getStudent().getStudentCode() : null;
+
+        StringBuilder content = new StringBuilder();
+        content.append(StringUtils.hasText(reviewerName)
+                ? "Kính gửi Thầy/Cô " + reviewerName + ",\n\n"
+                : "Kính gửi Thầy/Cô,\n\n");
+        content.append("Sinh viên ").append(studentName);
+        if (StringUtils.hasText(studentCode)) {
+            content.append(" (").append(studentCode).append(")");
+        }
+        content.append(" đã nộp đề cương tốt nghiệp chờ Thầy/Cô thẩm định");
+        if (topic.getSemester() != null && StringUtils.hasText(topic.getSemester().getName())) {
+            content.append(" trong học kỳ ").append(topic.getSemester().getName());
+        }
+        content.append(".\n");
+        if (StringUtils.hasText(outlineTitle)) {
+            content.append("Tên đề tài/đề cương: ").append(outlineTitle).append("\n");
+        }
+        if (StringUtils.hasText(submissionNote)) {
+            content.append("Ghi chú của sinh viên: ").append(submissionNote).append("\n");
+        }
+        content.append("\nVui lòng đăng nhập hệ thống TLU GPMS để xem chi tiết và thẩm định đề cương.");
+
+        sendMailAfterCommit(OUTLINE_SUBMITTED_MAIL_TITLE, content.toString(), List.of(reviewerAccount.getEmail()));
+    }
+
+    private void sendAdvisorFeedbackMailToStudent(ThesisTopic topic, String outlineTitle, String feedback) {
+        String resolvedTitle = StringUtils.hasText(outlineTitle) ? outlineTitle : topic.getName();
+        sendStudentOutlineMail(
+                topic,
+                OUTLINE_ADVISOR_FEEDBACK_MAIL_TITLE,
+                "Giảng viên hướng dẫn đã gửi nhận xét góp ý cho đề cương của bạn.",
+                resolvedTitle,
+                feedback
+        );
+    }
+
+    private void sendStudentOutlineMail(
+            ThesisTopic topic,
+            String mailTitle,
+            String bodyMessage,
+            String outlineTitle,
+            String feedback
+    ) {
+        if (topic == null
+                || topic.getStudent() == null
+                || topic.getStudent().getAccount() == null
+                || !StringUtils.hasText(topic.getStudent().getAccount().getEmail())) {
+            return;
+        }
+
+        Account studentAccount = topic.getStudent().getAccount();
+        String studentName = getStudentName(topic);
+
+        StringBuilder content = new StringBuilder();
+        content.append("Xin chào ").append(studentName).append(",\n\n");
+        content.append(bodyMessage).append("\n");
+        if (topic.getSemester() != null && StringUtils.hasText(topic.getSemester().getName())) {
+            content.append("Học kỳ: ").append(topic.getSemester().getName()).append("\n");
+        }
+        if (StringUtils.hasText(outlineTitle)) {
+            content.append("Đề tài/Đề cương: ").append(outlineTitle).append("\n");
+        }
+        if (StringUtils.hasText(feedback)) {
+            content.append("Nhận xét: ").append(feedback).append("\n");
+        }
+        content.append("\nVui lòng đăng nhập hệ thống TLU GPMS để xem chi tiết.");
+
+        sendMailAfterCommit(mailTitle, content.toString(), List.of(studentAccount.getEmail()));
+    }
+
+    private void sendMailAfterCommit(String title, String content, List<String> recipientEmails) {
+        if (sendGridMailService == null || recipientEmails == null || recipientEmails.isEmpty()) {
+            return;
+        }
+
+        Runnable sendMail = () -> CompletableFuture.runAsync(() -> {
+            try {
+                sendGridMailService.sendBulk(title, content, recipientEmails);
+            } catch (Exception e) {
+                log.error("Gửi mail thông báo đề cương thất bại: {}", e.getMessage());
+            }
+        });
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendMail.run();
+                }
+            });
+        } else {
+            sendMail.run();
         }
     }
 

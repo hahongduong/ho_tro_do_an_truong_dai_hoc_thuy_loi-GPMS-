@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
+import { SemesterScopeFilter, useSemesterScope } from '@/features/department/lecturer_management'
 import { toSpringPage } from '@/shared/utils/springPage'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { CurrentRubricCard } from '../components/CurrentRubricCard'
@@ -29,6 +30,7 @@ export default function GradingConfigPage() {
   const [deleteTarget, setDeleteTarget] = useState<RubricListItem | null>(null)
 
   const roleLabel = getRoleLabel(role)
+  const scope = useSemesterScope({ allowAll: false })
   const listQuery = useRubricList(role)
   const createMutation = useCreateRubric()
   const cloneMutation = useCloneRubric()
@@ -99,20 +101,37 @@ export default function GradingConfigPage() {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SemesterScopeFilter
+          selectedYear={scope.selectedYear}
+          selectedSemesterId={scope.selectedSemesterId}
+          academicYears={scope.academicYears}
+          termsOfYear={scope.termsOfYear}
+          isLoading={scope.isLoading}
+          yearAriaLabel="Năm học"
+          semesterAriaLabel="Học kỳ"
+          onYearChange={scope.onYearChange}
+          onSemesterChange={scope.onSemesterChange}
+        />
         <GradingConfigTabs value={role} onChange={changeTab} />
         <button
           type="button"
           onClick={startCreate}
           disabled={pendingRow !== null}
-          className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[#1565C0] px-4 text-[13px] font-semibold text-white shadow-xs transition-colors hover:bg-[#0D47A1] disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#1565C0] px-4 text-[13px] font-semibold text-white shadow-xs transition-colors hover:bg-[#0D47A1] disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Plus className="h-4 w-4" />
           Tạo mới
         </button>
       </div>
 
-      <CurrentRubricCard role={role} roleLabel={roleLabel} onOpenRubric={setDetailId} />
+      <CurrentRubricCard
+        role={role}
+        roleLabel={roleLabel}
+        semesterId={scope.activeSemesterId}
+        semesterLoading={scope.isLoading}
+        onOpenRubric={setDetailId}
+      />
 
       <RubricVersionTable
         page={page}

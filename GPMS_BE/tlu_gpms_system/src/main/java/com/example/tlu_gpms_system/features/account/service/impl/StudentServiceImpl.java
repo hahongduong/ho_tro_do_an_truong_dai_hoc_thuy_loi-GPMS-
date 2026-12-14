@@ -3,6 +3,7 @@ package com.example.tlu_gpms_system.features.account.service.impl;
 import com.example.tlu_gpms_system.common.enums.RowImportStatus;
 import com.example.tlu_gpms_system.common.enums.SemesterStatus;
 import com.example.tlu_gpms_system.common.utils.excel.TextNormalizer;
+import com.example.tlu_gpms_system.common.utils.mail.impl.SendGridMailService;
 import com.example.tlu_gpms_system.features.account.dto.request.StudentAccountUpdateRequest;
 import com.example.tlu_gpms_system.features.account.dto.request.StudentCreationRequest;
 import com.example.tlu_gpms_system.features.account.dto.request.StudentMyInfoUpdateRequest;
@@ -49,12 +50,16 @@ import com.example.tlu_gpms_system.features.outline.service.ThesisTopicService;
 import com.example.tlu_gpms_system.features.semester.entity.Semester;
 import com.example.tlu_gpms_system.features.semester.service.SemesterService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
@@ -65,8 +70,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class StudentServiceImpl implements StudentService {
 
@@ -107,6 +114,22 @@ public class StudentServiceImpl implements StudentService {
     private final ThesisTopicService thesisTopicService;
     private final NotificationService notificationService;
     private final AuthenticationService authenticationService;
+    private final SendGridMailService sendGridMailService;
+
+    private static final String ELIGIBLE_NOTIFICATION =
+            "Bạn đã đủ điều kiện thực hiện Đồ án tốt nghiệp trong học kỳ này.";
+    // Nội dung email theo mẫu chung của GPMS: lời chào, nội dung, hướng dẫn, chữ ký
+    private static final String ELIGIBLE_MAIL_CONTENT = """
+            Chào bạn,
+
+            %s
+
+            Bạn vui lòng đăng nhập hệ thống GPMS để xem chi tiết và thực hiện các bước tiếp theo.
+
+            Trân trọng,
+            Hệ thống Quản lý Đồ án tốt nghiệp (GPMS) - Trường Đại học Thủy Lợi
+            (Email gửi tự động, vui lòng không trả lời email này.)""".formatted(ELIGIBLE_NOTIFICATION);
+    private static final String ELIGIBLE_MAIL_TITLE = "[GPMS] Thông báo đủ điều kiện thực hiện ĐATN";
 
     @Override
     @Transactional(readOnly = true)
@@ -744,7 +767,7 @@ public class StudentServiceImpl implements StudentService {
                     .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_EXIST));
         }
 
-        PendingSaves pending = new PendingSaves(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        PendingSaves pending = new PendingSaves(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         List<StudentRowOutcome> outcomes = new ArrayList<>(rows.size());
         for (int i = 0; i < rows.size(); i++) {
             StudentRowData row = rows.get(i);
@@ -766,7 +789,39 @@ public class StudentServiceImpl implements StudentService {
             studentRepository.saveAll(pending.students());
         }
         thesisTopicService.saveAll(pending.topics());
+        notifyEligibleStudents(pending.eligibleAccounts());
         return outcomes;
+    }
+
+    // Sinh viên vừa được thêm / khôi phục vào học kỳ: thông báo SSE (lưu cùng transaction) và gửi mail sau khi commit
+    private void notifyEligibleStudents(List<Account> accounts) {
+        if (accounts.isEmpty()) {
+            return;
+        }
+        accounts.forEach(account -> notificationService.pushNotification(ELIGIBLE_NOTIFICATION, account));
+
+        List<String> emails = accounts.stream().map(Account::getEmail).toList();
+        String content = ELIGIBLE_MAIL_CONTENT;
+        // Gửi mail ở luồng khác để API không phải chờ SendGrid; lỗi gửi mail không ảnh hưởng dữ liệu đã lưu
+        Runnable sendMail = () -> CompletableFuture.runAsync(() -> {
+            try {
+                sendGridMailService.sendBulk(ELIGIBLE_MAIL_TITLE, content, emails);
+            } catch (Exception e) {
+                log.error("Gửi mail báo đủ điều kiện làm đồ án cho {} sinh viên thất bại: {}",
+                        emails.size(), e.getMessage());
+            }
+        });
+        // Chỉ gửi khi transaction commit thành công: rollback thì sinh viên không nhận mail "ma"
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendMail.run();
+                }
+            });
+        } else {
+            sendMail.run();
+        }
     }
 
     // Đối chiếu 1 dòng với DB: hồ sơ sinh viên (TH1 mới / TH2-3 trùng / TH4 đã có) rồi đến đề tài trong học kỳ
@@ -803,6 +858,7 @@ public class StudentServiceImpl implements StudentService {
             pending.accounts().add(newStudent.getAccount());
             pending.students().add(newStudent);
             pending.topics().add(StudentTopicRules.newTopic(newStudent, semester));
+            pending.eligibleAccounts().add(newStudent.getAccount());
             return StudentRowOutcome.saved("Thêm sinh viên thành công");
         }
 
@@ -865,6 +921,10 @@ public class StudentServiceImpl implements StudentService {
             topicInSemester.setDisqualificationReason(null);
             pending.topics().add(topicInSemester);
         }
+        // Được thêm mới / khôi phục vào học kỳ thì báo sinh viên; chỉ cập nhật Lớp, SĐT (KEEP) thì không
+        if (topicAction != TopicAction.KEEP) {
+            pending.eligibleAccounts().add(account);
+        }
         return StudentRowOutcome.saved(StudentTopicRules.savedMessage(topicAction, changedFields));
     }
 
@@ -898,6 +958,8 @@ public class StudentServiceImpl implements StudentService {
     }
 
     // Các bản ghi gom lại để lưu 1 lần cuối lô
-    private record PendingSaves(List<Account> accounts, List<Student> students, List<ThesisTopic> topics) {
+    // eligibleAccounts: tài khoản sinh viên vừa được thêm / khôi phục vào học kỳ, cần gửi thông báo và mail
+    private record PendingSaves(List<Account> accounts, List<Student> students, List<ThesisTopic> topics,
+                                List<Account> eligibleAccounts) {
     }
 }

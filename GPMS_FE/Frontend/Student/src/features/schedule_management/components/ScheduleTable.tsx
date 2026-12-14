@@ -14,15 +14,21 @@ interface ScheduleTableProps {
   isError: boolean
 }
 
+// Badge có viền, cùng kiểu với cột Trạng thái của bảng Lịch đồ án (DeadlineProgress)
+const STATUS_BADGE =
+  'inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold'
+
 function StatusCell({ item, nowMs }: { item: StudentScheduleItem; nowMs: number }) {
   const endMs = scheduleEndMs(item)
   if (endMs === null) {
-    return <span className="text-xs font-semibold text-amber-600">Chưa xếp lịch</span>
+    return (
+      <span className={`${STATUS_BADGE} border-amber-200 bg-amber-50 text-amber-700`}>Chưa xếp lịch</span>
+    )
   }
   return endMs > nowMs ? (
-    <span className="text-xs font-semibold text-emerald-600">Sắp tới</span>
+    <span className={`${STATUS_BADGE} border-emerald-200 bg-emerald-50 text-emerald-700`}>Sắp tới</span>
   ) : (
-    <span className="text-xs font-semibold text-slate-500">Đã qua</span>
+    <span className={`${STATUS_BADGE} border-slate-200 bg-slate-50 text-slate-500`}>Đã qua</span>
   )
 }
 

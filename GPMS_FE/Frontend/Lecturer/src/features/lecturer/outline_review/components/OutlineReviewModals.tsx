@@ -1,9 +1,7 @@
 import React, { useState } from "react";
 import {
-  AlertCircle,
   AlertTriangle,
   BookOpen,
-  Clock,
   Download,
   FileText,
   History,
@@ -12,7 +10,11 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
-import { formatDate } from "@/shared/utils";
+import {
+  formatDate,
+  formatStudentDocumentDisplayName,
+  formatStudentDocumentDownloadName,
+} from "@/shared/utils";
 import { useOutlineDetail } from "../hooks/useOutlineReview";
 import { downloadOutlineFile } from "../services/outlineReview.service";
 import type {
@@ -20,10 +22,6 @@ import type {
   ThesisOutlineHistoryResponse,
   ThesisOutlineResponse,
 } from "../types/outlineReview.types";
-import {
-  getFileNameFromUrl,
-  toOutlineDisplayFileName,
-} from "../utils/outlineReview.utils";
 
 // ============================================================================
 // 1. MODAL PHÊ DUYỆT ĐỀ CƯƠNG (GVNX)
@@ -154,12 +152,6 @@ export const ApproveOutlineModal: React.FC<ApproveOutlineModalProps> = ({
               </div>
             )}
           </div>
-
-          <p className="text-slate-500 text-[12px] italic">
-            Sau khi duyệt, đề cương sẽ chuyển sang trạng thái{" "}
-            <b>ĐÃ DUYỆT (APPROVED)</b> và chuyển tiếp sang giai đoạn thực hiện
-            đồ án.
-          </p>
         </div>
 
         <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end gap-2.5">
@@ -186,11 +178,12 @@ export const ApproveOutlineModal: React.FC<ApproveOutlineModalProps> = ({
 };
 
 // ============================================================================
-// 2. MODAL TỪ CHỐI / YÊU CẦU SỬA ĐỀ CƯƠNG (GVNX)
+// 2. MODAL YÊU CẦU CHỈNH SỬA ĐỀ CƯƠNG (GVNX)
 // ============================================================================
 interface RejectOutlineModalProps {
   item: ThesisOutlineResponse | null;
-  deadlineStatus?: string | null;
+  /** true khi đang gia hạn chấm: gửi Không đạt (REJECTED) thay vì Yêu cầu sửa */
+  isFinalDecision?: boolean;
   onClose: () => void;
   onConfirm: (
     publicId: string,
@@ -202,17 +195,11 @@ interface RejectOutlineModalProps {
 
 export const RejectOutlineModal: React.FC<RejectOutlineModalProps> = ({
   item,
-  deadlineStatus,
+  isFinalDecision = false,
   onClose,
   onConfirm,
   isPending = false,
 }) => {
-  const isExtendedPeriod = deadlineStatus === "EXTENDED";
-  const defaultDecision: OutlineStatus = isExtendedPeriod
-    ? "REJECTED"
-    : "REQUEST_CHANGES";
-
-  const [decision, setDecision] = useState<OutlineStatus>(defaultDecision);
   const [feedback, setFeedback] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -229,17 +216,25 @@ export const RejectOutlineModal: React.FC<RejectOutlineModalProps> = ({
     e.preventDefault();
     const trimmed = feedback.trim();
     if (!trimmed) {
-      setErrorMsg("Vui lòng nêu rõ lý do và nội dung cần chỉnh sửa!");
+      setErrorMsg(
+        isFinalDecision
+          ? "Vui lòng nêu rõ lý do đề cương không đạt!"
+          : "Vui lòng nêu rõ lý do và nội dung cần chỉnh sửa!",
+      );
       return;
     }
     setErrorMsg("");
-    onConfirm(item.publicId, trimmed, decision);
+    onConfirm(
+      item.publicId,
+      trimmed,
+      isFinalDecision ? "REJECTED" : "REQUEST_CHANGES",
+    );
   };
 
   return (
     <div
       id="rejectModal"
-      className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isPending) handleClose();
       }}
@@ -247,11 +242,11 @@ export const RejectOutlineModal: React.FC<RejectOutlineModalProps> = ({
       <form
         noValidate
         onSubmit={handleSubmit}
-        className="bg-white rounded-2xl w-full max-w-[680px] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl w-full max-w-[620px] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
       >
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+        <div className="px-6 py-4.5 border-b border-slate-200 flex items-center justify-between">
           <h3 className="text-[16px] font-bold text-slate-900">
-            {decision === "REJECTED"
+            {isFinalDecision
               ? "Đánh giá Không đạt đề cương"
               : "Yêu cầu chỉnh sửa đề cương"}
           </h3>
@@ -260,113 +255,56 @@ export const RejectOutlineModal: React.FC<RejectOutlineModalProps> = ({
             onClick={handleClose}
             disabled={isPending}
             aria-label="Đóng"
-            className="modal-close-btn text-slate-400 hover:text-slate-600 cursor-pointer disabled:opacity-50"
+            className="modal-close-btn w-9 h-9 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition cursor-pointer disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 space-y-4 text-[13px]">
-          <p className="text-slate-600">
-            Sinh viên:{" "}
-            <b id="rejectStudentName" className="text-slate-900">
-              {item.studentName} ({item.studentCode})
-            </b>
-            <br />
-            Đề tài:{" "}
-            <span className="font-medium text-slate-800">
-              {item.topicName || item.title || "—"}
-            </span>
-          </p>
-
-          {/* Lựa chọn loại quyết định */}
-          <div>
-            <label className="block text-slate-700 font-semibold mb-1.5">
-              Kết quả đánh giá:
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <label
-                className={`p-3 border rounded-xl flex items-start gap-2.5 cursor-pointer transition ${
-                  decision === "REQUEST_CHANGES"
-                    ? "border-sky-500 bg-sky-50/70 text-sky-950 ring-1 ring-sky-500"
-                    : "border-slate-200 hover:bg-slate-50 text-slate-700"
-                } ${isExtendedPeriod ? "opacity-50 pointer-events-none" : ""}`}
-              >
-                <input
-                  type="radio"
-                  name="reviewDecision"
-                  value="REQUEST_CHANGES"
-                  checked={decision === "REQUEST_CHANGES"}
-                  onChange={() => setDecision("REQUEST_CHANGES")}
-                  disabled={isExtendedPeriod}
-                  className="mt-0.5 text-sky-600"
-                />
-                <div>
-                  <div className="font-bold text-[13px]">Yêu cầu chỉnh sửa</div>
-                  <div className="text-[11.5px] text-slate-500 mt-0.5">
-                    Cho phép sinh viên sửa đổi và nộp lại đề cương trong hạn.
-                  </div>
-                </div>
-              </label>
-
-              <label
-                className={`p-3 border rounded-xl flex items-start gap-2.5 cursor-pointer transition ${
-                  decision === "REJECTED"
-                    ? "border-rose-500 bg-rose-50/70 text-rose-950 ring-1 ring-rose-500"
-                    : "border-slate-200 hover:bg-slate-50 text-slate-700"
-                } ${!isExtendedPeriod ? "opacity-50 pointer-events-none" : ""}`}
-              >
-                <input
-                  type="radio"
-                  name="reviewDecision"
-                  value="REJECTED"
-                  checked={decision === "REJECTED"}
-                  onChange={() => setDecision("REJECTED")}
-                  disabled={!isExtendedPeriod}
-                  className="mt-0.5 text-rose-600"
-                />
-                <div>
-                  <div className="font-bold text-[13px]">Không đạt</div>
-                  <div className="text-[11.5px] text-slate-500 mt-0.5">
-                    Áp dụng khi gia hạn chấm. Sinh viên sẽ bị dừng đồ án trong
-                    kỳ.
-                  </div>
-                </div>
-              </label>
+        <div className="p-6 sm:p-7 space-y-4 text-[13.5px]">
+          <div className="p-4 bg-sky-50/70 border border-sky-200/80 rounded-xl text-slate-800 leading-relaxed space-y-1.5">
+            <div>
+              {isFinalDecision
+                ? "Đã hết hạn nộp đề cương. Đánh giá Không đạt sẽ đình chỉ đồ án của sinh viên:"
+                : "Bạn đang thực hiện yêu cầu chỉnh sửa đề cương của sinh viên:"}
             </div>
-            {isExtendedPeriod ? (
-              <p className="text-[11.5px] text-amber-700 mt-1.5 flex items-center gap-1 font-medium">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                Đang trong thời gian gia hạn chấm — Backend chỉ cho phép chọn
-                Đạt hoặc Không đạt.
-              </p>
-            ) : (
-              <p className="text-[11.5px] text-slate-500 mt-1.5 flex items-center gap-1 font-medium">
-                <Clock className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-                Trong thời gian nhận bài — Chọn &ldquo;Yêu cầu chỉnh sửa&rdquo;
-                để sinh viên nộp lại bản sửa.
-              </p>
-            )}
+            <div className="text-[15px] font-bold text-sky-950 flex items-center gap-2">
+              <span id="rejectStudentName">{item.studentName}</span>
+              <span
+                id="rejectStudentMssv"
+                className="text-[12px] font-mono text-sky-700 font-semibold"
+              >
+                ({item.studentCode})
+              </span>
+            </div>
+            <div className="text-[12.5px] text-slate-600 pt-1 border-t border-sky-200/60">
+              Đề tài:{" "}
+              <span className="font-medium text-slate-800">
+                {item.topicName || item.title || "Chưa có tên đề tài cụ thể"}
+              </span>
+            </div>
           </div>
 
           <div>
             <label
               htmlFor="rejectFeedbackInput"
-              className="block text-slate-700 font-semibold mb-1"
+              className="block text-slate-700 font-semibold mb-1 text-[13px]"
             >
-              Ý kiến nhận xét &amp; Yêu cầu sửa đổi{" "}
+              {isFinalDecision
+                ? "Lý do không đạt"
+                : "Ý kiến nhận xét & Yêu cầu sửa đổi"}{" "}
               <span className="text-rose-600 font-bold">* (bắt buộc)</span>:
             </label>
             <textarea
               id="rejectFeedbackInput"
-              rows={5}
+              rows={4}
               value={feedback}
               onChange={(e) => {
                 setFeedback(e.target.value);
                 if (errorMsg) setErrorMsg("");
               }}
               placeholder="Nêu rõ các phần chưa đạt yêu cầu cần sinh viên bổ sung (VD: Bổ sung kiến trúc phân tầng, làm rõ thuật toán đề xuất...)"
-              className="w-full min-h-[130px] p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-[13px] outline-none focus:border-rose-500 focus:bg-white transition resize-y"
+              className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-[13px] outline-none focus:border-sky-500 focus:bg-white transition resize-y"
             />
             {errorMsg && (
               <div
@@ -392,15 +330,11 @@ export const RejectOutlineModal: React.FC<RejectOutlineModalProps> = ({
             type="submit"
             id="btnConfirmReject"
             disabled={isPending}
-            className={`h-8 px-4 rounded-lg text-white text-[12px] font-bold transition cursor-pointer shadow-xs disabled:opacity-60 flex items-center gap-1.5 ${
-              decision === "REJECTED"
-                ? "bg-rose-600 hover:bg-rose-700"
-                : "bg-sky-600 hover:bg-sky-700"
-            }`}
+            className="h-8 px-4 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-bold transition cursor-pointer shadow-xs disabled:opacity-60 flex items-center gap-1.5"
           >
             {isPending
-              ? "Đang lưu..."
-              : decision === "REJECTED"
+              ? "Đang gửi..."
+              : isFinalDecision
                 ? "Xác nhận Không đạt"
                 : "Gửi yêu cầu sửa"}
           </button>
@@ -786,8 +720,14 @@ export const OutlineHistoryModal: React.FC<OutlineHistoryModalProps> = ({
                       const isApproved = h.status === "APPROVED";
                       const isChanges = h.status === "REQUEST_CHANGES";
                       const isRejected = h.status === "REJECTED";
-                      const fileName = toOutlineDisplayFileName(
-                        getFileNameFromUrl(h.outlineHistoryFile),
+                      const fileName = formatStudentDocumentDisplayName(
+                        item.studentName,
+                        "outline",
+                      );
+                      const downloadFileName = formatStudentDocumentDownloadName(
+                        item.studentName,
+                        "outline",
+                        h.outlineHistoryFile,
                       );
                       const submitNumber = histories.length - i;
                       const rowAdvisorFeedback =
@@ -819,7 +759,7 @@ export const OutlineHistoryModal: React.FC<OutlineHistoryModalProps> = ({
                                   onClick={() =>
                                     void downloadOutlineFile(
                                       h.outlineHistoryFile,
-                                      fileName,
+                                      downloadFileName,
                                     )
                                   }
                                   className="inline-flex min-w-0 cursor-pointer items-center gap-1 text-left text-[12px] font-bold text-blue-600 hover:text-blue-800 hover:underline"

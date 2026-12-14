@@ -70,7 +70,9 @@ export function CreateCouncilDialog({
   }, [open, reset])
 
   const quantity = watch('quantity')
-  const previewCount = Number.isFinite(quantity) ? Math.max(0, Math.min(20, quantity)) : 0
+  // quantity là TỔNG số hội đồng của ngành trong học kỳ (BE tạo thêm quantity - số hiện có)
+  const totalQuantity = Number.isFinite(quantity) ? Math.max(0, Math.min(20, quantity)) : 0
+  const previewCount = Math.max(0, totalQuantity - existingCouncilCount)
   const previewCodes = generateCouncilCodes(majorCode, previewCount, existingCouncilCount, academicYear)
 
   const submit = (andAssign: boolean) =>
@@ -108,7 +110,7 @@ export function CreateCouncilDialog({
               Tạo hội đồng bảo vệ
             </DialogTitle>
             <p className="text-[12.5px] text-slate-500 mt-0.5">
-              Nhập số lượng hội đồng và ngày bảo vệ chung cho bộ môn
+              Nhập số lượng hội đồng và ngày bảo vệ (nằm trong mốc tổ chức bảo vệ)
             </p>
           </div>
         </div>
@@ -119,7 +121,15 @@ export function CreateCouncilDialog({
           className="flex-1 overflow-y-auto px-6 py-5 space-y-4 text-left"
         >
           <div>
-            <FormField label="Số lượng hội đồng" required error={errors.quantity?.message}>
+            <FormField
+              label={
+                existingCouncilCount > 0
+                  ? `Tổng số hội đồng (hiện có ${existingCouncilCount})`
+                  : 'Số lượng hội đồng'
+              }
+              required
+              error={errors.quantity?.message}
+            >
               <input
                 type="number"
                 min={1}
@@ -146,7 +156,9 @@ export function CreateCouncilDialog({
                   ))
                 ) : (
                   <span className="text-[12px] text-rose-500">
-                    Vui lòng nhập số lượng từ 1 đến 20
+                    {existingCouncilCount > 0
+                      ? `Tổng số hội đồng phải lớn hơn số hội đồng hiện có (${existingCouncilCount}), tối đa 20`
+                      : 'Vui lòng nhập số lượng từ 1 đến 20'}
                   </span>
                 )}
               </div>
@@ -155,7 +167,7 @@ export function CreateCouncilDialog({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <FormField
-              label="Từ ngày (Ngày bảo vệ chung)"
+              label="Từ ngày"
               required
               error={errors.startDate?.message}
             >

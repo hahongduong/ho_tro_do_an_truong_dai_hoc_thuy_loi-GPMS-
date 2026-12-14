@@ -7,11 +7,14 @@ import {
 } from 'lucide-react'
 import { toast } from '@/shared/components/feedback/toast.store'
 import { Button } from '@/shared/components/ui'
-import { formatDate } from '@/shared/utils'
+import {
+  formatDate,
+  formatStudentDocumentDisplayName,
+  formatStudentDocumentDownloadName,
+} from '@/shared/utils'
 import type { ThesisOutlineResponse } from '../types/outlineReview.types'
 import { downloadOutlineFile } from '../services/outlineReview.service'
 import {
-  getFileNameFromUrl,
   getOutlineFileExtensionLabel,
   getOutlineStatusBadgeClass,
   getOutlineStatusLabel,
@@ -61,13 +64,18 @@ export const OutlineClassroomPreviewModal: React.FC<OutlineClassroomPreviewModal
   const topicName = item.topicName || item.title || 'Đề tài Đồ án Tốt nghiệp'
   const supervisorName = item.lecturerName || 'Chưa phân công'
   const reviewerName = item.reviewerName || 'Chưa phân công'
-  const docTitle = getFileNameFromUrl(outlineUrl, `De-cuong-${studentName}.pdf`)
+  const docTitle = formatStudentDocumentDisplayName(item.studentName, 'outline')
+  const downloadFileName = formatStudentDocumentDownloadName(
+    item.studentName,
+    'outline',
+    outlineUrl,
+  )
   const extLabel = getOutlineFileExtensionLabel(outlineUrl)
   const canPreviewPdf = isSafeOutlineFileUrl(outlineUrl) && isPdfOutlineFileUrl(outlineUrl)
 
   const handleDownload = () => {
     if (outlineUrl && isSafeOutlineFileUrl(outlineUrl)) {
-      void downloadOutlineFile(outlineUrl, docTitle)
+      void downloadOutlineFile(outlineUrl, downloadFileName)
     } else {
       toast.info('Sinh viên chưa đính kèm tệp đề cương.')
     }

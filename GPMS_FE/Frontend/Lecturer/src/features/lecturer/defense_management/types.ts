@@ -11,6 +11,8 @@ export type ScheduleBlockedReason =
   | 'NO_PERMISSION'
   | 'COUNCIL_NOT_PUBLISHED'
   | 'DEADLINE_NOT_CONFIGURED'
+  | 'REVIEW_DEADLINE_NOT_CONFIGURED' // chưa cấu hình mốc GVPB nộp nhận xét
+  | 'REVIEW_NOT_ENDED' // chưa hết thời gian phản biện → chưa được phân ca
 export type EvaluationSheetStatus = 'DRAFT' | 'SUBMITTED'
 export type ThesisStage =
   | 'STAGE_1_REGISTERING_ADVISOR'
@@ -101,6 +103,7 @@ export interface CouncilExaminerBoard {
   defenseEndTime: string | null
   status: CouncilStatus
   myRole: CouncilMemberRole
+  myMemberPublicId: string // thành viên Hội đồng ứng với giảng viên đang đăng nhập
   canAssignExaminers: boolean
   members: CouncilMember[]
   students: CouncilStudentExaminer[]
@@ -124,7 +127,13 @@ export interface MyExaminerAssignment {
   studentCode: string
   studentName: string
   className: string | null
+  majorName?: string | null // ngành học (ngành của Hội đồng)
   topicName: string | null
+  examinerOrganization: string | null // đơn vị công tác của GVPB đang đăng nhập
+  supervisorName: string | null
+  coSupervisorName: string | null
+  advisorScore: number | null // điểm Hướng dẫn; null = chưa có, hoặc bị ẩn vì chưa nộp phiếu phản biện
+  plagiarismRate: number | null // % trùng lặp GVHD ghi nhận trên Báo cáo Final
   defenseStatus: DefenseStatus
   decision: ExaminerDecision // của chính GVPB đang đăng nhập
   decidedAt: string | null
@@ -148,6 +157,11 @@ export interface MyExaminerAssignment {
   gradingCloseAt: string | null // endDate của mốc phản biện, có bao gồm
   gradingOpen: boolean
   editable: boolean // false khi SV đã xếp ca / hoàn tất / bị đình chỉ
+}
+
+// PUT /defense-council/{id}/examiner-schedule – lịch chung cho nhiều sinh viên mình phản biện
+export interface ScheduleExaminerReviewBatchRequest extends ScheduleExaminerReviewRequest {
+  examinerAssignmentPublicIds: string[]
 }
 
 export interface ScheduleExaminerReviewRequest {
@@ -221,7 +235,6 @@ export interface ExaminerEvaluationRequest {
   generalComment: string | null
   question1: string | null
   question2: string | null
-  decision: 'APPROVED' | 'REJECTED' | null // null = giữ nguyên quyết định cũ; KHÔNG gửi 'PENDING'
   submit: boolean // false = Lưu nháp, true = Lưu chính thức
 }
 
@@ -251,6 +264,7 @@ export interface DefenseSlot {
   scheduledByName: string | null
   canSchedule: boolean
   canUnschedule: boolean
+  canAutoAssign: boolean // chưa gắn ca, "Tạo ca bảo vệ" đưa vào ca được (đã có giờ thì bị ghi đè)
 }
 
 // Ca bảo vệ (tên tùy chỉnh) do Chủ tịch / Thư ký tạo, lưu ở BE
@@ -261,6 +275,7 @@ export interface DefenseSession {
   startTime: string // HH:mm hoặc HH:mm:ss
   endTime: string // HH:mm hoặc HH:mm:ss
   studentCount: number
+  finalizedAt?: string | null // Chủ tịch / Thư ký đã chốt ca; null = chưa chốt
 }
 
 export interface DefenseSessionRequest {
@@ -281,6 +296,8 @@ export interface CouncilDefenseSchedule {
   defenseEndTime: string | null
   deadlineStartAt: string | null
   deadlineEndAt: string | null
+  // Hết mốc phản biện (GVPB nộp nhận xét) mới được phân ca; null = chưa cấu hình
+  reviewEndAt?: string | null
   myRole: CouncilMemberRole
   canSchedule: boolean
   // Lý do không xếp được ca (null khi canSchedule = true)
@@ -291,11 +308,21 @@ export interface CouncilDefenseSchedule {
 
 export interface ScheduleDefenseSlotRequest {
   slotOrder: number
-  defenseStartTime: string // ISO "yyyy-MM-ddTHH:mm:ss"
-  defenseEndTime: string // ISO "yyyy-MM-ddTHH:mm:ss"
   room?: string | null
-  // Ca bảo vệ chứa sinh viên; bỏ trống -> giữ nguyên ca hiện tại
+  // Ca bảo vệ chứa sinh viên (giờ bảo vệ lấy theo ca); bỏ trống -> giữ ca hiện tại
   sessionPublicId?: string | null
+}
+
+// PUT /defense-council/{id}/defense-session/{sessionId}
+export interface UpdateDefenseSessionRequest {
+  session: DefenseSessionRequest
+  /** Thông tin ca lúc mở hộp sửa: ca đã bị người khác sửa thì BE không lưu */
+  original: DefenseSessionRequest
+}
+
+// POST /defense-council/{id}/defense-session/auto – tạo nhiều ca và xếp sinh viên trong 1 lần
+export interface AutoDefenseSessionsRequest {
+  sessions: Array<{ session: DefenseSessionRequest; defenseAssignmentPublicIds: string[] }>
 }
 
 // Bảng mã lỗi Bước 13 (3138 - 3145)
@@ -313,6 +340,8 @@ export const DEFENSE_SCHEDULE_ERROR_MAP: Record<number, string> = {
   3188: 'Ca bảo vệ không thuộc Hội đồng của sinh viên',
   3189: 'Không thể xóa ca bảo vệ đã có sinh viên được Hội đồng chấm điểm hoặc đã hoàn tất bảo vệ',
   3190: 'Tên ca bảo vệ đã tồn tại trong Hội đồng',
+  3219: 'Chưa hết thời gian phản biện, chưa thể phân ca bảo vệ',
+  3220: 'Học kỳ chưa thiết lập mốc Giảng viên phản biện nộp nhận xét, chưa thể phân ca bảo vệ',
 }
 
 // =========================================================================
@@ -341,6 +370,7 @@ export interface CouncilGradingItem {
   supervisorName: string | null
   defenseStatus: DefenseStatus
   slotOrder: number | null
+  sessionPublicId?: string | null // ca bảo vệ chứa sinh viên; null = chưa xếp ca
   defenseStartTime: string | null
   defenseEndTime: string | null
   room: string | null
@@ -367,6 +397,8 @@ export interface CouncilGradingBoard {
   canEditMinutes: boolean
   canCompleteDefense: boolean
   canViewAllScores: boolean
+  canFinalizeSession?: boolean // Chủ tịch / Thư ký được Chốt ca
+  sessions?: DefenseSession[] // các ca của Hội đồng (ngày, giờ, trạng thái chốt)
   students: CouncilGradingItem[]
 }
 
@@ -384,7 +416,9 @@ export interface CouncilEvaluation {
   defenseStartTime: string | null
   defenseEndTime: string | null
   room: string | null
+  /** Chấm Hội đồng mở từ giờ bắt đầu CA (DefenseSession) chứa sinh viên; null = chưa thuộc ca nào */
   gradingStartAt: string | null
+  /** Luôn null: chấm đóng khi Chủ tịch / Thư ký Hoàn tất bảo vệ */
   gradingEndAt: string | null
   gradingOpen: boolean
   editable: boolean
@@ -401,6 +435,7 @@ export interface CouncilEvaluationRequest {
 export interface DefenseScoreEntry {
   order?: number // GVPB 1, 2
   role?: CouncilMemberRole // thành viên HĐ
+  graderPublicId?: string // mã giảng viên chấm, dùng mở đúng phiếu
   teacherName: string
   score?: number // chỉ có khi SUBMITTED và người xem được thấy
   status: ScoreEntryStatus
@@ -453,6 +488,16 @@ export interface DefenseScoreTrialResult {
   hasDeviation: boolean
 }
 
+// GET /defense-assignment/{id}/defense-score/sheet?group=&position= – phiếu của 1 người chấm (Chủ tịch / Thư ký)
+export interface DefenseGraderSheet {
+  teacherName: string
+  studentName: string
+  totalScore: number // chưa làm tròn
+  groups: RubricGroup[]
+  // Bộ điểm gốc để tính thử; null/thiếu = chưa đủ điểm
+  trialInput?: (DefenseScoreTrialRequest & { targetIndex: number }) | null
+}
+
 // GET /defense-council/{councilPublicId}/defense-score
 export interface CouncilScoreSummaryItem {
   defenseAssignmentPublicId: string
@@ -468,8 +513,17 @@ export interface CouncilScoreSummaryItem {
   board: DefenseScoreBoard
 }
 
+// Câu hỏi của 1 GVPB đã nộp phiếu (DefenseMinutesResponse.ExaminerQuestion)
+export interface DefenseMinutesExaminerQuestion {
+  examinerOrder: number
+  examinerName: string
+  question1: string | null
+  question2: string | null
+}
+
 // GET /defense-assignment/{id}/defense-minutes
 export interface DefenseMinutes {
+  examinerQuestions?: DefenseMinutesExaminerQuestion[]
   defenseAssignmentPublicId: string
   councilCode: string
   studentCode: string
@@ -526,6 +580,7 @@ export interface DefenseRevision {
   revisionPublicId: string
   defenseAssignmentPublicId: string
   councilCode: string
+  councilName?: string | null
   studentCode: string
   studentName: string
   topicName: string | null

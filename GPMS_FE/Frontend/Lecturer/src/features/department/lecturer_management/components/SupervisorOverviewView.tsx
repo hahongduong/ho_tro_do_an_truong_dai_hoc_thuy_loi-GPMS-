@@ -9,9 +9,10 @@ import {
   Upload,
   UserCheck,
 } from 'lucide-react'
-import { Button } from '@/shared/components/ui'
+import { Button, Input, Select, Skeleton, TablePagination } from '@/shared/components/ui'
 import { toast } from '@/shared/components/feedback'
 import { saveBlob } from '@/shared/utils/download'
+import { toSpringPage } from '@/shared/utils/springPage'
 import { cn } from '@/shared/utils/cn'
 import { getAvatarInitials, getAvatarColor, getTeacherPlainName } from '../utils/teacherDisplay'
 import type { MajorOption, SemesterOption } from '@/features/department/student_management'
@@ -39,7 +40,6 @@ interface SupervisorOverviewViewProps {
   lockedByName?: string | null
   onYearChange: (year: string) => void
   onSemesterChange: (semesterId: string) => void
-  onUpdateQuota: (id: string, quota: number) => void
   onRemoveLecturer: (id: string) => void | Promise<void>
   onOpenWorkspace: () => void
 }
@@ -60,7 +60,6 @@ export function SupervisorOverviewView({
   lockedByName,
   onYearChange,
   onSemesterChange,
-  onUpdateQuota,
   onRemoveLecturer,
   onOpenWorkspace,
 }: SupervisorOverviewViewProps) {
@@ -97,7 +96,7 @@ export function SupervisorOverviewView({
     if (currentTerm) {
       return `${currentTerm.term || currentTerm.name} (${selectedYear})`
     }
-    return selectedSemesterId === 'all' ? 'Tất cả học kỳ' : 'Kỳ hiện tại'
+    return 'Kỳ hiện tại'
   }, [termsOfYear, selectedSemesterId, selectedYear])
 
   // Lọc danh sách
@@ -137,6 +136,19 @@ export function SupervisorOverviewView({
   const pagedLecturers = filteredLecturers.slice(
     currentPage * pageSize,
     (currentPage + 1) * pageSize,
+  )
+  const pagedData = useMemo(
+    () =>
+      toSpringPage(
+        {
+          content: pagedLecturers,
+          number: currentPage,
+          size: pageSize,
+          totalElements,
+        },
+        { page: currentPage, size: pageSize },
+      ),
+    [pagedLecturers, currentPage, pageSize, totalElements],
   )
 
   const handleRemove = (e: React.MouseEvent, l: SupervisorLecturer) => {
@@ -254,8 +266,9 @@ export function SupervisorOverviewView({
         <div className="flex items-center gap-2.5 flex-wrap ml-auto">
           <Button
             type="button"
+            variant="ghost"
             onClick={() => setImportAdvisorOpen(true)}
-            className="h-9 px-3.5 rounded-lg bg-sky-100 border border-sky-200 text-sky-800 text-xs font-semibold hover:bg-sky-200 transition inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+            className="h-9 px-4 rounded-lg bg-sky-100 border border-sky-200 text-sky-800 text-[13px] font-semibold hover:bg-sky-200 hover:text-sky-800 transition inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Upload className="w-4 h-4 text-sky-700" />
             <span>Import File</span>
@@ -266,26 +279,26 @@ export function SupervisorOverviewView({
             variant="outline"
             disabled={isExporting}
             onClick={handleExport}
-            className="h-9 px-3.5 text-xs font-semibold text-slate-700 shadow-2xs"
+            className="h-9 rounded-lg border-slate-300 px-4 text-[13px] font-semibold text-slate-700 shadow-none hover:border-slate-400 hover:bg-slate-50 hover:text-slate-700"
           >
-            <Download className="w-4 h-4 text-slate-500 mr-1" />
-            {isExporting ? 'Đang xuất file...' : 'Export File (.xlsx)'}
+            <Download />
+            {isExporting ? 'Đang xuất file...' : 'Export file'}
           </Button>
 
           <Button
             type="button"
             variant="outline"
             onClick={() => setConfigOpen(true)}
-            className="h-9 px-3.5 text-xs font-semibold text-slate-700 shadow-2xs"
+            className="h-9 rounded-lg border-slate-300 px-3.5 text-[13px] font-semibold text-slate-700 shadow-none hover:border-slate-400 hover:bg-slate-50"
           >
             <SlidersHorizontal className="w-4 h-4 text-slate-500 mr-1" />
-            Thiết lập mặc định
+            Thiết lập hạn mức
           </Button>
 
           <Button
             type="button"
             onClick={onOpenWorkspace}
-            className="h-9 px-4 bg-[#1565C0] hover:bg-[#0D47A1] text-white text-xs font-semibold shadow-xs"
+            className="h-9 rounded-lg px-4 bg-[#1565C0] hover:bg-[#0D47A1] text-white text-[13px] font-semibold shadow-xs"
           >
             <UserCheck className="w-4 h-4 mr-1.5" />
             Phân công GVHD
@@ -295,29 +308,31 @@ export function SupervisorOverviewView({
 
       {/* 2. Thanh tìm kiếm & bộ lọc */}
       <div className="flex flex-wrap gap-3 items-center justify-between">
-        <div className="flex items-center gap-2 h-9 flex-1 min-w-[240px] px-3 bg-white border border-slate-300 rounded-lg focus-within:border-[#1565C0] focus-within:ring-2 focus-within:ring-blue-100 transition shadow-2xs">
-          <Search className="w-4 h-4 text-slate-400 shrink-0" />
-          <input
-            type="text"
+        <div className="relative flex-1 min-w-[240px]">
+          <Search className="pointer-events-none w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Input
+            type="search"
             placeholder="Tìm theo tên giảng viên, email, bộ môn..."
             value={search}
             onChange={(e) => {
               setSearch(e.target.value)
               setPage(0)
             }}
-            className="flex-1 bg-transparent outline-none text-xs text-slate-800 placeholder-slate-400"
+            aria-label="Tìm kiếm giảng viên hướng dẫn"
+            className="h-9 rounded-lg border-slate-300 bg-white pl-9 pr-3 text-[13px] text-slate-800 shadow-none focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100"
           />
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          <select
+          <Select
             value={deptFilter}
             onChange={(e) => {
               setDeptFilter(e.target.value)
               setPage(0)
             }}
             aria-label="Lọc theo bộ môn"
-            className="h-9 px-3 pr-8 bg-white border border-slate-300 rounded-lg text-xs font-medium outline-none focus:border-[#1565C0] focus:ring-2 focus:ring-blue-100 transition text-slate-800 shadow-2xs cursor-pointer"
+            className="h-9 rounded-lg border-slate-300 bg-white pl-3 pr-8 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100 shadow-none"
+            containerClassName="w-auto"
           >
             <option value="all">Tất cả bộ môn</option>
             {majors && majors.length > 0
@@ -334,35 +349,37 @@ export function SupervisorOverviewView({
                   <option value="Mạng & An toàn thông tin">Mạng & An toàn thông tin</option>
                 </>
               )}
-          </select>
+          </Select>
 
-          <select
+          <Select
             value={unitFilter}
             onChange={(e) => {
               setUnitFilter(e.target.value as 'all' | 'internal' | 'external')
               setPage(0)
             }}
             aria-label="Lọc theo đơn vị"
-            className="h-9 px-3 pr-8 bg-white border border-slate-300 rounded-lg text-xs font-medium outline-none focus:border-[#1565C0] focus:ring-2 focus:ring-blue-100 transition text-slate-800 shadow-2xs cursor-pointer"
+            className="h-9 rounded-lg border-slate-300 bg-white pl-3 pr-8 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100 shadow-none"
+            containerClassName="w-auto"
           >
             <option value="all">Tất cả đơn vị</option>
             <option value="internal">Trong trường</option>
             <option value="external">Ngoài trường</option>
-          </select>
+          </Select>
 
-          <select
+          <Select
             value={statusFilter}
             onChange={(e) => {
               setStatusFilter(e.target.value as 'all' | 'active' | 'unassigned')
               setPage(0)
             }}
             aria-label="Lọc theo trạng thái phân công"
-            className="h-9 px-3 pr-8 bg-white border border-slate-300 rounded-lg text-xs font-medium outline-none focus:border-[#1565C0] focus:ring-2 focus:ring-blue-100 transition text-slate-800 shadow-2xs cursor-pointer"
+            className="h-9 rounded-lg border-slate-300 bg-white pl-3 pr-8 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100 shadow-none"
+            containerClassName="w-auto"
           >
             <option value="all">Tất cả trạng thái</option>
             <option value="active">Đang hướng dẫn</option>
             <option value="unassigned">Chưa phân công</option>
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -370,7 +387,7 @@ export function SupervisorOverviewView({
       <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px] sticky top-0">
+            <thead className="bg-slate-100 border-b border-slate-200 text-slate-700 font-bold uppercase tracking-wider text-[11px] sticky top-0">
               <tr>
                 <th className="py-3 px-3 w-12 text-center">STT</th>
                 <th
@@ -382,16 +399,45 @@ export function SupervisorOverviewView({
                 <th className="py-3 px-4 min-w-[200px]">Đơn vị / Bộ môn</th>
                 <th className="py-3 px-4 w-32 text-center">Hạn mức</th>
                 <th className="py-3 px-4 w-40 text-left">Đang nhận</th>
-                <th className="py-3 px-3 w-20 text-center">Thao tác</th>
+                <th className="py-3 px-3 w-24 text-center whitespace-nowrap">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-[13px]">
               {isLoading ? (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
-                    Đang tải dữ liệu giảng viên hướng dẫn...
-                  </td>
-                </tr>
+                Array.from({ length: 6 }, (_, i) => (
+                  <tr key={i}>
+                    <td className="py-3.5 px-3 text-center">
+                      <Skeleton className="h-4 w-6 mx-auto rounded" />
+                    </td>
+                    <td className="py-3.5 px-2 text-center">
+                      <Skeleton className="h-5 w-12 mx-auto rounded" />
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <div className="flex items-center gap-2.5">
+                        <Skeleton className="h-8 w-8 rounded-full shrink-0" />
+                        <div className="space-y-1.5 flex-1">
+                          <Skeleton className="h-4 w-36" />
+                          <Skeleton className="h-3 w-44" />
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <div className="space-y-1.5">
+                        <Skeleton className="h-4 w-32" />
+                        <Skeleton className="h-4 w-20 rounded" />
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4 text-center">
+                      <Skeleton className="h-7 w-16 mx-auto rounded-md" />
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <Skeleton className="h-5 w-24 rounded" />
+                    </td>
+                    <td className="py-3.5 px-3 text-center">
+                      <Skeleton className="h-7 w-7 mx-auto rounded-lg" />
+                    </td>
+                  </tr>
+                ))
               ) : pagedLecturers.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-400">
@@ -450,38 +496,28 @@ export function SupervisorOverviewView({
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-800 text-xs">
-                          {l.department || 'Đơn vị ngoài trường'}
-                        </div>
-                        <div
-                          className={cn(
-                            'text-[11px] font-medium',
-                            isExternal ? 'text-amber-600' : 'text-blue-600',
-                          )}
-                        >
-                          {isExternal ? 'Ngoài trường' : 'Trong trường'}
+                        <div className="space-y-1">
+                          <div className="font-semibold text-slate-800 text-xs">
+                            {l.department || 'Đơn vị ngoài trường'}
+                          </div>
+                          <div>
+                            <span
+                              className={cn(
+                                'inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium',
+                                isExternal
+                                  ? 'text-amber-700 bg-amber-50'
+                                  : 'text-sky-600 bg-sky-50',
+                              )}
+                            >
+                              {isExternal ? 'Ngoài trường' : 'Trong trường'}
+                            </span>
+                          </div>
                         </div>
                       </td>
 
-                      <td
-                        className="py-3.5 px-4 text-center whitespace-nowrap"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center justify-center gap-1.5">
-                          <input
-                            type="number"
-                            min="1"
-                            max="50"
-                            value={l.quota}
-                            onChange={(e) => {
-                              const val = parseInt(e.target.value) || 1
-                              onUpdateQuota(l.id, val)
-                            }}
-                            className="w-12 h-7 text-center font-bold text-slate-700 text-xs bg-white border border-slate-300 focus:border-[#1565C0] focus:ring-1 focus:ring-blue-100 rounded-md outline-none transition shadow-2xs"
-                            title="Sửa hạn mức sinh viên"
-                          />
-                          <span className="text-xs text-slate-400 font-medium">SV</span>
-                        </div>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <span className="font-bold text-slate-700 text-xs">{l.quota}</span>{' '}
+                        <span className="text-xs text-slate-400 font-medium">SV</span>
                       </td>
 
                       <td className="py-3.5 px-4 whitespace-nowrap">
@@ -536,71 +572,18 @@ export function SupervisorOverviewView({
           </table>
         </div>
 
-        {/* 4. Footer phân trang */}
-        <div className="p-3.5 border-t border-slate-200 flex items-center justify-between gap-3 flex-wrap bg-slate-50/50 text-xs">
-          <div className="text-slate-500 font-medium">
-            Hiển thị{' '}
-            <strong className="text-slate-800">
-              {totalElements > 0 ? currentPage * pageSize + 1 : 0}–
-              {Math.min((currentPage + 1) * pageSize, totalElements)}
-            </strong>{' '}
-            trên <strong className="text-slate-800">{totalElements}</strong> giảng viên
-          </div>
-
-          <div className="flex items-center gap-3">
-            <select
-              value={pageSize}
-              onChange={(e) => {
-                setPageSize(Number(e.target.value))
-                setPage(0)
-              }}
-              aria-label="Số dòng trên mỗi trang"
-              className="h-8 px-2 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-700 outline-none cursor-pointer"
-            >
-              {PAGE_SIZE_OPTIONS.map((size) => (
-                <option key={size} value={size}>
-                  {size}/trang
-                </option>
-              ))}
-            </select>
-
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                disabled={currentPage === 0}
-                onClick={() => setPage((p) => Math.max(0, p - 1))}
-                className="h-8 px-2.5 rounded-lg border border-slate-200 text-slate-600 text-xs font-semibold hover:bg-white disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
-              >
-                Trước
-              </button>
-
-              {Array.from({ length: totalPages }, (_, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => setPage(i)}
-                  className={cn(
-                    'h-8 min-w-8 px-2 rounded-lg text-xs font-semibold transition cursor-pointer',
-                    i === currentPage
-                      ? 'bg-[#1565C0] text-white font-bold'
-                      : 'border border-slate-200 text-slate-600 hover:bg-white',
-                  )}
-                >
-                  {i + 1}
-                </button>
-              ))}
-
-              <button
-                type="button"
-                disabled={currentPage >= totalPages - 1}
-                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                className="h-8 px-2.5 rounded-lg border border-slate-200 text-slate-600 text-xs font-semibold hover:bg-white disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
-              >
-                Sau
-              </button>
-            </div>
-          </div>
-        </div>
+        {/* 4. Footer phân trang chuẩn */}
+        <TablePagination
+          data={pagedData}
+          disabled={Boolean(isLoading)}
+          onPageChange={setPage}
+          itemLabel="giảng viên"
+          pageSizeOptions={PAGE_SIZE_OPTIONS}
+          onPageSizeChange={(size) => {
+            setPageSize(size)
+            setPage(0)
+          }}
+        />
       </div>
 
       {/* Modals */}

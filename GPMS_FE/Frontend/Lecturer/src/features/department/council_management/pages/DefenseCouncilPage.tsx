@@ -1,17 +1,18 @@
 import { useState, useEffect } from 'react'
-import { CalendarDays, Plus, ShieldAlert, Info } from 'lucide-react'
+import { Plus, ShieldAlert, Info } from 'lucide-react'
 import { Button } from '@/shared/components/ui/button'
 import { useMyInfo } from '@/features/auth'
 import { ApiError } from '@/shared/types'
 import { useMajors } from '@/features/department/student_management'
+import { Select } from '@/shared/components/ui'
 import { useSemesterScope } from '@/features/department/lecturer_management/hooks/useSemesterScope'
 import { useManagedMajor } from '@/features/department/lecturer_management/hooks/useTeachers'
 import { SemesterScopeFilter } from '@/features/department/lecturer_management/components/SemesterScopeFilter'
 import { useDefenseCouncils, useFormationMilestone } from '../hooks/useDefenseCouncils'
 import { MILESTONE_BLOCK_MESSAGE } from '../utils/councilFormatters'
 import { resolveCouncilMajorId } from '../utils/councilMajor'
-import { EditDefenseDateDialog } from '../components/EditDefenseDateDialog'
 import { DeleteCouncilDialog } from '../components/DeleteCouncilDialog'
+import { EditCouncilTimeDialog } from '../components/EditCouncilTimeDialog'
 import type { DefenseCouncil } from '../types'
 import { CouncilTable } from '../components/CouncilTable'
 import { CreateCouncilDialog } from '../components/CreateCouncilDialog'
@@ -36,8 +37,8 @@ export default function DefenseCouncilPage() {
   const [selectedCouncilId, setSelectedCouncilId] = useState<string>('')
   const [createDialogOpen, setCreateDialogOpen] = useState<boolean>(false)
   const [detailCouncilId, setDetailCouncilId] = useState<string | null>(null)
-  const [editDateOpen, setEditDateOpen] = useState<boolean>(false)
   const [councilToDelete, setCouncilToDelete] = useState<DefenseCouncil | null>(null)
+  const [councilToEditTime, setCouncilToEditTime] = useState<DefenseCouncil | null>(null)
 
   // Scope: Semester & Major
   const {
@@ -134,7 +135,7 @@ export default function DefenseCouncilPage() {
   }
 
   return (
-    <div className="space-y-4 max-w-[1440px] w-full mx-auto">
+    <div className="space-y-4 w-full">
       {isForbiddenError && (
         <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
           <ShieldAlert className="w-4 h-4 shrink-0 text-rose-600" />
@@ -150,7 +151,7 @@ export default function DefenseCouncilPage() {
       )}
 
       {/* HEADER / TOOLBAR: BỘ LỌC NĂM HỌC, HỌC KỲ, BỘ MÔN */}
-      <div className="flex items-center justify-between gap-3 flex-wrap bg-white p-3.5 rounded-xl border border-slate-200/90 shadow-2xs">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-3 flex-wrap">
           <SemesterScopeFilter
             selectedYear={selectedYear}
@@ -164,44 +165,43 @@ export default function DefenseCouncilPage() {
           />
 
           {/* Major Filter */}
-          <div className="flex items-center gap-1.5">
-            <select
-              value={activeMajorId}
-              onChange={(e) => setPickedMajorId(e.target.value)}
-              aria-label="Chọn bộ môn"
-              className="h-9 px-3 pr-8 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 outline-none focus:border-[#1565C0] focus:ring-2 focus:ring-blue-100 transition shadow-2xs cursor-pointer disabled:cursor-not-allowed"
-              // Trưởng bộ môn chỉ thao tác trên ngành mình phụ trách → không cho đổi
-              disabled={majorsLoading || !isAdmin || Boolean(managedMajor)}
-            >
-              {!activeMajorId && (
-                <option value="">
-                  {majorErrorMessage ? 'Chưa có ngành' : 'Đang tải ngành...'}
-                </option>
-              )}
-              {managedMajor && !majors?.some((m) => m.publicId === managedMajor.publicId) && (
-                <option value={managedMajor.publicId}>{managedMajor.name}</option>
-              )}
-              {majors?.map((m) => (
-                <option key={m.publicId} value={m.publicId}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <Select
+            value={activeMajorId}
+            onChange={(e) => setPickedMajorId(e.target.value)}
+            aria-label="Chọn bộ môn"
+            className="h-9 rounded-lg border-slate-300 bg-white pl-3 pr-8 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100 shadow-none"
+            containerClassName="w-auto"
+            // Trưởng bộ môn chỉ thao tác trên ngành mình phụ trách → không cho đổi
+            disabled={majorsLoading || !isAdmin || Boolean(managedMajor)}
+          >
+            {!activeMajorId && (
+              <option value="">
+                {majorErrorMessage ? 'Chưa có ngành' : 'Đang tải ngành...'}
+              </option>
+            )}
+            {managedMajor && !majors?.some((m) => m.publicId === managedMajor.publicId) && (
+              <option value={managedMajor.publicId}>{managedMajor.name}</option>
+            )}
+            {majors?.map((m) => (
+              <option key={m.publicId} value={m.publicId}>
+                {m.name}
+              </option>
+            ))}
+          </Select>
         </div>
-      </div>
 
-      {blockMessage && (
-        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
-          <Info className="w-4 h-4 shrink-0" />
-          <span>{blockMessage}</span>
-        </div>
-      )}
+        {blockMessage && (
+          <div className="min-h-9 px-3.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
+            <Info className="w-4 h-4 shrink-0" />
+            <span>{blockMessage}</span>
+          </div>
+        )}
+      </div>
 
       {/* 3-TAB NAVIGATION BAR + NÚT TẠO HỘI ĐỒNG INLINE */}
       <div className="flex items-center justify-between gap-3 w-full flex-wrap md:flex-nowrap">
         <div
-          className="min-h-10 bg-[#E2E8F0] p-1 rounded-xl flex items-center gap-1 text-[13px] font-semibold flex-1 shadow-2xs border border-slate-300/70 overflow-x-auto"
+          className="h-10 bg-slate-100 p-1 rounded-xl flex items-stretch gap-1.5 text-[13px] font-semibold flex-1 border border-slate-200/90 overflow-x-auto"
           role="tablist"
         >
           {TABS.map((tab) => {
@@ -213,10 +213,10 @@ export default function DefenseCouncilPage() {
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveTab(tab.value)}
-                className={`flex-1 h-[32px] px-4 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap ${
+                className={`flex-1 px-4 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer whitespace-nowrap ${
                   isActive
-                    ? 'bg-white text-[#1565C0] font-bold shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 font-medium'
+                    ? 'bg-white text-[#1565C0] font-bold shadow-xs ring-1 ring-blue-200/80'
+                    : 'bg-slate-200/85 text-slate-600 hover:bg-slate-300/75 hover:text-slate-900 font-medium'
                 }`}
               >
                 <span>{tab.label}</span>
@@ -253,18 +253,6 @@ export default function DefenseCouncilPage() {
         </div>
 
         {/* Nút Tạo hội đồng: chỉ hiện ở tab Danh sách */}
-        {activeTab === 'list' && councils.length > 0 && (
-          <Button
-            type="button"
-            onClick={() => setEditDateOpen(true)}
-            disabled={!canEdit}
-            title={canEdit ? undefined : blockMessage}
-            className="h-10 px-4 rounded-xl bg-white text-slate-700 border border-slate-300 text-[13px] font-semibold hover:bg-slate-50 transition shadow-xs inline-flex items-center gap-2 cursor-pointer shrink-0"
-          >
-            <CalendarDays className="w-4 h-4" />
-            <span>Sửa ngày bảo vệ chung</span>
-          </Button>
-        )}
         {activeTab === 'list' && (
           <Button
             type="button"
@@ -288,6 +276,7 @@ export default function DefenseCouncilPage() {
             onViewDetail={(c) => setDetailCouncilId(c.publicId)}
             onCreate={() => setCreateDialogOpen(true)}
             onDelete={setCouncilToDelete}
+            onEditTime={setCouncilToEditTime}
             canEdit={canEdit}
           />
         </section>
@@ -335,13 +324,11 @@ export default function DefenseCouncilPage() {
         onSuccessAndGoToAssign={handleCreateSuccessAndAssign}
       />
 
-      <EditDefenseDateDialog
-        open={editDateOpen}
-        onOpenChange={setEditDateOpen}
-        semesterId={activeSemesterId}
-        majorId={activeMajorId}
-        currentStart={councils[0]?.defenseStartTime}
-        currentEnd={councils[0]?.defenseEndTime}
+      <EditCouncilTimeDialog
+        council={councilToEditTime}
+        onOpenChange={(open) => {
+          if (!open) setCouncilToEditTime(null)
+        }}
       />
 
       <DeleteCouncilDialog

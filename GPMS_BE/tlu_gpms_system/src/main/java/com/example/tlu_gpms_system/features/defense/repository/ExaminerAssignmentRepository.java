@@ -104,10 +104,34 @@ public interface ExaminerAssignmentRepository extends JpaRepository<ExaminerAssi
         JOIN FETCH da.thesisTopic tp
         JOIN FETCH tp.student st
         JOIN FETCH st.account sa
+        LEFT JOIN FETCH tp.lecturer l
+        LEFT JOIN FETCH l.account
+        LEFT JOIN FETCH tp.coLecturer cl
+        LEFT JOIN FETCH cl.account
         WHERE m.teacher.id = :teacherId
         ORDER BY c.code ASC, ea.id ASC
     """)
     List<ExaminerAssignment> findAllByTeacherIdWithDetails(@Param("teacherId") Long teacherId);
+
+    // Suất phản biện của 1 giảng viên trong 1 Hội đồng (tab "Phản biện" của Hội đồng)
+    @Query("""
+        SELECT ea FROM ExaminerAssignment ea
+        JOIN FETCH ea.councilMember m
+        JOIN FETCH ea.defenseAssignment da
+        JOIN FETCH da.council c
+        JOIN FETCH c.semester s
+        JOIN FETCH da.thesisTopic tp
+        JOIN FETCH tp.student st
+        JOIN FETCH st.account sa
+        LEFT JOIN FETCH tp.lecturer l
+        LEFT JOIN FETCH l.account
+        LEFT JOIN FETCH tp.coLecturer cl
+        LEFT JOIN FETCH cl.account
+        WHERE m.teacher.id = :teacherId AND c.publicId = :councilPublicId
+        ORDER BY ea.id ASC
+    """)
+    List<ExaminerAssignment> findAllByTeacherIdAndCouncilPublicIdWithDetails(
+            @Param("teacherId") Long teacherId, @Param("councilPublicId") UUID councilPublicId);
 
     // Chỉ lấy id phân công của suất phản biện, dùng để khóa trước khi đọc dữ liệu
     @Query("SELECT ea.defenseAssignment.id FROM ExaminerAssignment ea WHERE ea.publicId = :publicId")

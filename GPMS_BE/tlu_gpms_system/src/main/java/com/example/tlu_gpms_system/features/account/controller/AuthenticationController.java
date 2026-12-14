@@ -6,7 +6,6 @@ import com.example.tlu_gpms_system.configuration.exception.ErrorCode;
 import com.example.tlu_gpms_system.features.account.dto.request.IntrospectRequest;
 import com.example.tlu_gpms_system.features.account.dto.request.LoginRequest;
 import com.example.tlu_gpms_system.features.account.dto.response.IntrospectResponse;
-import com.example.tlu_gpms_system.features.account.dto.response.LoginPostManResponse;
 import com.example.tlu_gpms_system.features.account.dto.response.LoginResponse;
 import com.example.tlu_gpms_system.features.account.dto.response.UserInfoResponse;
 import com.example.tlu_gpms_system.features.account.service.AuthenticationService;
@@ -32,6 +31,10 @@ public class AuthenticationController {
 
     @Value("${jwt.time-refresh}")
     private long timeRefresh;
+
+    // Local chạy HTTP nên mặc định false; production (HTTPS) bật qua app.cookie-secure
+    @Value("${app.cookie-secure:false}")
+    private boolean cookieSecure;
 
     @PostMapping("/login")
     public APIResponse<LoginResponse> login(@RequestBody @Valid LoginRequest request,
@@ -122,16 +125,6 @@ public class AuthenticationController {
                 .build();
     }
 
-    @PostMapping("/login-postman")
-    public APIResponse<LoginPostManResponse> loginPostMan(@RequestBody String email,
-            HttpServletResponse servletResponse) {
-        return APIResponse.<LoginPostManResponse>builder()
-                .code(1000)
-                .message("Đăng nhập thành công")
-                .data(authenticationService.loginPostMan(email))
-                .build();
-    }
-
     private ResponseCookie createAccessTokenCookie(String token, Duration maxAge) {
         return createCookie("access_token", token, maxAge);
     }
@@ -139,7 +132,7 @@ public class AuthenticationController {
     private ResponseCookie createCookie(String name, String token, Duration maxAge) {
         return ResponseCookie.from(name, token)
                 .httpOnly(true) // Chống XSS (JavaScript không đọc được)
-                .secure(false) // Đổi thành true khi chạy trên môi trường HTTPS production
+                .secure(cookieSecure) // true: trình duyệt chỉ gửi cookie qua HTTPS
                 .path("/") // Có hiệu lực trên toàn domain
                 .maxAge(maxAge)
                 .sameSite("Lax") // Cho phép gửi cookie khi chuyển trang

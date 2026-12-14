@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
+import { LecturerSectionTabs } from '@/features/lecturer/layouts'
 import {
   ChevronDown,
   Clock,
   Download,
-  Eye,
   FileQuestion,
   FileText,
   History,
@@ -11,7 +11,12 @@ import {
   Search,
 } from 'lucide-react'
 import { Button, Input, Select, Skeleton } from '@/shared/components/ui'
-import { cn, formatDate } from '@/shared/utils'
+import {
+  cn,
+  formatDate,
+  formatStudentDocumentDisplayName,
+  formatStudentDocumentDownloadName,
+} from '@/shared/utils'
 import {
   PreviewTrackingModal,
   StudentReportDetailModal,
@@ -36,6 +41,7 @@ import {
   hasTrackingFile,
   isEvaluationCompleted,
 } from '../utils/guidingEvaluation.utils'
+import { downloadProgressFileAs } from '../utils/progressFileName.utils'
 
 export default function GuidingEvaluationPage() {
   const [pickedSemesterPublicId, setPickedSemesterPublicId] = useState<
@@ -229,60 +235,59 @@ export default function GuidingEvaluationPage() {
 
   return (
     <div
-      className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden flex-1 min-h-0 flex flex-col select-none max-w-[1520px] mx-auto w-full"
+      className="flex-1 min-h-0 flex flex-col gap-3 select-none w-full"
       style={{
         fontFamily:
           '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       }}
     >
-      {/* 1. Header: Bộ lọc Năm học, Học kỳ & Hạn nộp phiếu */}
-      <div className="shrink-0 border-b border-slate-200/80 px-5 py-2.5 bg-slate-50/70 flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="flex items-center gap-2">
-            <Select
-              aria-label="Chọn năm học"
-              containerClassName="w-[140px]"
-              value={selectedSemester?.academicYear ?? ''}
-              onChange={(e) => handleAcademicYearChange(e.target.value)}
-              disabled={academicYears.length === 0}
-              className="h-10 border-slate-200 text-sm font-semibold text-slate-800"
-            >
-              {academicYears.length === 0 ? (
-                <option value="">Chưa có năm học</option>
-              ) : (
-                academicYears.map((year) => (
-                  <option key={year} value={year}>
-                    {year.replace('-', '–')}
-                  </option>
-                ))
-              )}
-            </Select>
-          </div>
+      {/* 1. Header: Bộ lọc Năm học, Học kỳ & Hạn nộp phiếu (đặt trực tiếp trên nền trang giống TBM) */}
+      <div className="@container shrink-0 flex items-center gap-2.5 flex-wrap">
+        <div className="contents">
+          <Select
+            aria-label="Chọn năm học"
+            containerClassName="w-auto"
+            value={selectedSemester?.academicYear ?? ''}
+            onChange={(e) => handleAcademicYearChange(e.target.value)}
+            disabled={academicYears.length === 0}
+            className="h-9 rounded-lg border-slate-300 bg-white pl-3 pr-8 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100 shadow-none"
+          >
+            {academicYears.length === 0 ? (
+              <option value="">Chưa có năm học</option>
+            ) : (
+              academicYears.map((year) => (
+                <option key={year} value={year}>
+                  {year.replace('-', '–')}
+                </option>
+              ))
+            )}
+          </Select>
 
-          <div className="flex items-center gap-2">
-            <Select
-              aria-label="Chọn học kỳ"
-              containerClassName="w-[140px]"
-              value={selectedSemesterPublicId}
-              onChange={(e) => setPickedSemesterPublicId(e.target.value)}
-              disabled={termsOfYear.length === 0 && semesters.length === 0}
-              className="h-10 border-slate-200 text-sm font-semibold text-slate-800"
-            >
-              {(selectedSemester?.academicYear ? termsOfYear : semesters).map(
-                (item) => (
-                  <option key={item.publicId} value={item.publicId}>
-                    {item.term || item.name}
-                  </option>
-                ),
-              )}
-            </Select>
-          </div>
+          <Select
+            aria-label="Chọn học kỳ"
+            containerClassName="w-auto"
+            value={selectedSemesterPublicId}
+            onChange={(e) => setPickedSemesterPublicId(e.target.value)}
+            disabled={termsOfYear.length === 0 && semesters.length === 0}
+            className="h-9 rounded-lg border-slate-300 bg-white pl-3 pr-8 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100 shadow-none"
+          >
+            {(selectedSemester?.academicYear ? termsOfYear : semesters).map(
+              (item) => (
+                <option key={item.publicId} value={item.publicId}>
+                  {item.term || item.name}
+                </option>
+              ),
+            )}
+          </Select>
+
+          {/* Tab chuyển giữa các màn hình cùng nhóm menu */}
+          <LecturerSectionTabs />
         </div>
 
         {/* Box Hạn nộp phiếu theo dõi tiến độ */}
         <div
           className={cn(
-            'flex min-h-10 shrink-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-[12px] font-semibold',
+            'ml-auto flex min-h-9 shrink-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5 text-[12px] font-semibold',
             deadlineBadgeClass,
           )}
         >
@@ -317,10 +322,10 @@ export default function GuidingEvaluationPage() {
       </div>
 
       {/* 2. Thanh tab trạng thái + ô tìm kiếm (giống màn hình kiểm tra báo cáo) */}
-      <div className="shrink-0 border-b border-slate-200/80 px-5 py-3 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3.5 bg-white">
+      <div className="shrink-0 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
         <div className="max-w-full shrink-0 overflow-x-auto">
           <div
-            className="inline-flex min-w-max items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-100/90 p-1"
+            className="inline-flex min-w-max items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-100 p-1"
             id="statusTabs"
           >
             {tabs.map((tab) => {
@@ -332,20 +337,20 @@ export default function GuidingEvaluationPage() {
                   data-status={tab.status}
                   data-active={isActive ? 'true' : 'false'}
                   onClick={() => handleTabChange(tab.status)}
-                  className={`flex shrink-0 whitespace-nowrap items-center gap-2 rounded-lg px-4 py-2 text-[13px] transition-all cursor-pointer ${
+                  className={`flex shrink-0 whitespace-nowrap items-center gap-2 rounded-lg px-4 py-1.5 text-[13px] transition-all cursor-pointer ${
                     isActive
-                      ? 'bg-blue-600 font-bold text-white shadow-sm'
-                      : 'font-medium text-slate-700 hover:bg-white hover:text-blue-700'
+                      ? 'bg-white font-bold text-[#1565C0] shadow-xs ring-1 ring-blue-200/80'
+                      : 'bg-slate-200/85 font-medium text-slate-600 hover:bg-slate-300/75 hover:text-slate-900'
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] ${
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
                       isActive
-                        ? 'bg-white font-bold text-blue-700'
+                        ? 'bg-[#E3F2FD] text-[#1565C0]'
                         : tab.count > 0
-                          ? `font-semibold ${tab.badgeClass}`
-                          : 'bg-slate-200/80 font-semibold text-slate-700'
+                          ? tab.badgeClass
+                          : 'bg-slate-300/80 text-slate-600'
                     }`}
                   >
                     {tab.count}
@@ -359,7 +364,7 @@ export default function GuidingEvaluationPage() {
         {/* Ô tìm kiếm (cùng hàng với thanh tab) */}
         <div className="relative min-w-[200px] flex-1">
           <Search
-            size={18}
+            size={16}
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
           />
           <Input
@@ -368,32 +373,33 @@ export default function GuidingEvaluationPage() {
             value={searchQuery}
             onChange={(e) => handleSearchChange(e.target.value)}
             placeholder="Tìm theo mã sinh viên, tên hoặc đề tài..."
-            className="h-10 bg-slate-50 pl-10 pr-4 text-[13px] text-slate-700 placeholder:text-[13px] focus-visible:bg-white"
+            className="h-9 rounded-lg border-slate-300 bg-white pl-9 pr-3 text-[13px] text-slate-800 placeholder:text-[13px] shadow-none focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100"
           />
         </div>
       </div>
 
       {/* 3. Table */}
+      <div className="bg-white border border-slate-200/90 rounded-xl shadow-xs overflow-hidden flex-1 min-h-0 flex flex-col">
       <div className="flex-1 min-h-0 overflow-auto">
           <table className="w-full text-left text-[13px] border-collapse">
-            <thead className="sticky top-0 z-10 bg-slate-50 text-slate-600 text-[11.5px] font-bold uppercase tracking-wider border-b border-slate-200 shadow-2xs select-none">
+            <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 shadow-2xs select-none">
               <tr>
-                <th className="py-3.5 px-5 text-slate-600 font-bold uppercase tracking-wider text-[11.5px] bg-slate-50 w-16 text-center">
+                <th className="py-3.5 px-5 text-slate-700 font-bold uppercase tracking-wider text-[11px] bg-slate-100 w-16 text-center">
                   STT
                 </th>
-                <th className="py-3.5 px-5 bg-slate-50 min-w-[220px]">
+                <th className="py-3.5 px-5 bg-slate-100 min-w-[180px]">
                   SINH VIÊN HƯỚNG DẪN
                 </th>
-                <th className="py-3.5 px-5 bg-slate-50 min-w-[300px]">
+                <th className="py-3.5 px-5 bg-slate-100 min-w-[220px]">
                   ĐỀ TÀI & BÁO CÁO FINAL
                 </th>
-                <th className="py-3.5 px-5 bg-slate-50 min-w-[250px]">
+                <th className="py-3.5 px-5 bg-slate-100 min-w-[220px]">
                   PHIẾU THEO DÕI TIẾN ĐỘ
                 </th>
-                <th className="py-3.5 px-5 bg-slate-50 min-w-[160px]">
+                <th className="py-3.5 px-5 bg-slate-100 min-w-[140px]">
                   ĐIỂM HƯỚNG DẪN
                 </th>
-                <th className="py-3.5 px-5 bg-slate-50 min-w-[150px]">
+                <th className="py-3.5 px-5 bg-slate-100 min-w-[120px]">
                   TRẠNG THÁI
                 </th>
               </tr>
@@ -495,8 +501,8 @@ export default function GuidingEvaluationPage() {
                         >
                           {item.topic}
                         </div>
+                        {item.publicId && (
                         <div className="mt-1.5 flex items-center gap-2 flex-wrap">
-                          {item.publicId ? (
                             <button
                               type="button"
                               onClick={() => setDetailTarget(item)}
@@ -507,12 +513,8 @@ export default function GuidingEvaluationPage() {
                                 {item.finalReportStatusDescription || 'Xem báo cáo Final'}
                               </span>
                             </button>
-                          ) : (
-                            <span className="text-[11.5px] text-slate-400 italic">
-                              Sinh viên chưa nộp báo cáo Final
-                            </span>
-                          )}
                         </div>
+                        )}
                       </td>
 
                       {/* 4. PHIẾU THEO DÕI TIẾN ĐỘ */}
@@ -520,28 +522,21 @@ export default function GuidingEvaluationPage() {
                         {!hasFile ? (
                           <div className="space-y-1">
                             {item.canSubmitProgressReport ? (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={!canUpload}
-                                  title={blockedReason ?? 'Nộp phiếu theo dõi tiến độ'}
-                                  onClick={() => setUploadTarget(item)}
-                                  className={cn(
-                                    'h-8 px-3.5 rounded-lg border text-[12px] font-semibold transition inline-flex items-center gap-1.5 shadow-2xs',
-                                    canUpload
-                                      ? 'bg-blue-50/90 hover:bg-blue-100 border-blue-200/90 text-[#1565C0] cursor-pointer'
-                                      : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed',
-                                  )}
-                                >
-                                  <FileText className="w-3.5 h-3.5" />
-                                  <span>Nộp phiếu</span>
-                                </button>
-                                {!canUpload && blockedReason && (
-                                  <div className="text-[11px] text-amber-700 font-medium">
-                                    {blockedReason}
-                                  </div>
+                              <button
+                                type="button"
+                                disabled={!canUpload}
+                                title={blockedReason ?? 'Nộp phiếu theo dõi tiến độ'}
+                                onClick={() => setUploadTarget(item)}
+                                className={cn(
+                                  'h-8 px-3.5 rounded-lg border text-[12px] font-semibold transition inline-flex items-center gap-1.5 shadow-2xs',
+                                  canUpload
+                                    ? 'bg-blue-50/90 hover:bg-blue-100 border-blue-200/90 text-[#1565C0] cursor-pointer'
+                                    : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed',
                                 )}
-                              </>
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>Nộp phiếu</span>
+                              </button>
                             ) : (
                               <span className="text-[12px] text-slate-400 italic">
                                 Chưa có phiếu theo dõi
@@ -551,40 +546,41 @@ export default function GuidingEvaluationPage() {
                         ) : (
                           <div className="space-y-1">
                             <div className="inline-flex items-center gap-1.5 max-w-[280px]">
-                              <FileText className="w-4 h-4 text-blue-600 shrink-0" />
-                              <button
-                                type="button"
-                                onClick={() => setPreviewTarget(item)}
-                                className="text-blue-600 hover:text-blue-800 hover:underline font-medium text-[12.5px] truncate cursor-pointer"
-                                title="Nhấp để xem trước phiếu theo dõi"
-                              >
-                                {item.fileName}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setPreviewTarget(item)}
-                                className="text-slate-400 hover:text-blue-600 p-1 rounded-md hover:bg-blue-50 transition cursor-pointer shrink-0"
-                                title="Xem trước phiếu theo dõi"
-                                aria-label="Xem trước phiếu theo dõi"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                              </button>
-                              {isSafeProgressFileUrl(item.progressFileUrl) && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDownloadTrackingFile(item)}
-                                  className="text-slate-400 hover:text-blue-600 p-1 rounded-md hover:bg-blue-50 transition cursor-pointer shrink-0"
-                                  title="Tải xuống phiếu theo dõi"
-                                  aria-label="Tải xuống phiếu theo dõi"
-                                >
-                                  <Download className="w-3.5 h-3.5" />
-                                </button>
-                              )}
+                              <Download className="w-3.5 h-3.5 text-[#1565C0] shrink-0" />
+                              {(() => {
+                                const displayName = formatStudentDocumentDisplayName(
+                                  item.name,
+                                  'tracking',
+                                )
+                                const downloadName = formatStudentDocumentDownloadName(
+                                  item.name,
+                                  'tracking',
+                                  item.progressFileUrl,
+                                )
+                                const fileUrl = item.progressFileUrl
+                                if (!fileUrl || !isSafeProgressFileUrl(fileUrl)) {
+                                  return (
+                                    <span className="min-w-0 font-medium text-[12.5px] text-slate-700 truncate">
+                                      {displayName}
+                                    </span>
+                                  )
+                                }
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => void downloadProgressFileAs(fileUrl, downloadName)}
+                                    className="min-w-0 text-blue-600 hover:text-blue-800 hover:underline font-medium text-[12.5px] truncate cursor-pointer"
+                                    title={`Tải xuống ${displayName}`}
+                                  >
+                                    {displayName}
+                                  </button>
+                                )
+                              })()}
                             </div>
                             <div className="flex items-center gap-2 text-[11px] text-slate-400 font-normal flex-wrap">
                               {item.submittedAt && (
                                 <span>
-                                  Nộp lúc: {formatDate(item.submittedAt, 'full')}
+                                  {formatDate(item.submittedAt, 'full')}
                                 </span>
                               )}
                               {canUpload && (
@@ -597,19 +593,11 @@ export default function GuidingEvaluationPage() {
                                     title="Cập nhật phiếu theo dõi tiến độ mới"
                                   >
                                     <RotateCcw className="w-3 h-3" />
-                                    <span>Cập nhật phiếu theo dõi</span>
+                                    <span>Cập nhật</span>
                                   </button>
                                 </>
                               )}
                             </div>
-                            {item.supervisorNote && (
-                              <div
-                                className="text-[11px] text-slate-500 line-clamp-1 max-w-[280px]"
-                                title={item.supervisorNote}
-                              >
-                                Ghi chú: {item.supervisorNote}
-                              </div>
-                            )}
                           </div>
                         )}
                       </td>
@@ -637,7 +625,7 @@ export default function GuidingEvaluationPage() {
                           </span>
                         ) : (
                           <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
-                            Chưa nộp phiếu theo dõi
+                            Chưa nộp phiếu
                           </span>
                         )}
                       </td>
@@ -714,6 +702,7 @@ export default function GuidingEvaluationPage() {
             </div>
           </div>
         </div>
+      </div>
 
       {/* Modals */}
       <UploadTrackingModal

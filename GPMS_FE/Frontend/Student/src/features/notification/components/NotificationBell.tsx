@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Bell, BellOff } from 'lucide-react'
 import { Skeleton } from '@/shared/components/ui'
 import { cn, formatDate } from '@/shared/utils'
@@ -7,25 +7,24 @@ import { useNotificationStream } from '../hooks/useNotificationStream'
 
 /**
  * Quả chuông trên header: số thông báo chưa đọc + danh sách thả xuống.
- * Mở chuông khi còn thông báo chưa đọc → tự đánh dấu tất cả là đã đọc (PATCH /notification).
+ * Mở chuông để xem danh sách; đóng lại khi còn thông báo chưa đọc → đánh dấu tất cả là đã đọc (PATCH /notification).
  * Đồng thời giữ kết nối SSE để nhận thông báo mới trong lúc đang dùng.
  */
 export function NotificationBell() {
   useNotificationStream()
   const { data: notifications = [], isPending, isError } = useNotifications()
-  const markAllRead = useMarkAllNotificationsRead()
+  const { mutate: markAllRead } = useMarkAllNotificationsRead()
 
   const [open, setOpen] = useState(false)
-  // Những thông báo chưa đọc lúc mở chuông: vẫn tô nổi bật dù đã được đánh dấu đã đọc ngay sau đó
-  const [highlightIds, setHighlightIds] = useState<ReadonlySet<number>>(new Set())
   const containerRef = useRef<HTMLDivElement>(null)
 
   const unreadCount = notifications.filter((item) => !item.isRead).length
 
-  const close = () => {
+  // Đóng danh sách: còn thông báo chưa đọc thì đánh dấu tất cả là đã đọc
+  const close = useCallback(() => {
     setOpen(false)
-    setHighlightIds(new Set())
-  }
+    if (unreadCount > 0) markAllRead()
+  }, [unreadCount, markAllRead])
 
   // Đóng khi bấm ra ngoài hoặc nhấn Esc
   useEffect(() => {
@@ -42,7 +41,7 @@ export function NotificationBell() {
       document.removeEventListener('mousedown', handleClickOutside)
       document.removeEventListener('keydown', handleKeyDown)
     }
-  }, [open])
+  }, [open, close])
 
   const handleToggle = () => {
     if (open) {
@@ -50,10 +49,6 @@ export function NotificationBell() {
       return
     }
     setOpen(true)
-    if (unreadCount > 0) {
-      setHighlightIds(new Set(notifications.filter((item) => !item.isRead).map((item) => item.id)))
-      markAllRead.mutate()
-    }
   }
 
   const renderContent = () => {
@@ -90,7 +85,7 @@ export function NotificationBell() {
     return (
       <ul className="max-h-96 divide-y divide-slate-100 overflow-y-auto">
         {notifications.map((item) => {
-          const isNew = !item.isRead || highlightIds.has(item.id)
+          const isNew = !item.isRead
           return (
             <li key={item.id} className={cn('flex gap-2.5 px-4 py-3', isNew && 'bg-blue-50/60')}>
               <span

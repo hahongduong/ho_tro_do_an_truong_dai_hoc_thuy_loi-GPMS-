@@ -3,9 +3,9 @@ import { Button, Input, Select } from '@/shared/components/ui'
 import type { FileType, TemplateFilters } from '../types'
 import { FILE_TYPE_OPTIONS } from '../utils/templateCategory'
 
-// Ô tìm kiếm / ô lọc theo bản thiết kế: cao 40px, bo 12px, chữ 13px, focus viền xanh + quầng blue-100
+// Đồng bộ với các màn TBM: cao 36px (h-9), bo 8px (rounded-lg), viền slate-300, chữ 13px
 const FIELD_CLASS =
-  'h-10 rounded-xl border-slate-200/90 bg-white text-[13px] text-slate-800 shadow-2xs focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100'
+  'h-9 rounded-lg border-slate-300 bg-white text-[13px] text-slate-800 shadow-none focus-visible:border-[#1565C0] focus-visible:ring-2 focus-visible:ring-blue-100'
 
 interface TemplateToolbarProps {
   filters: TemplateFilters
@@ -47,7 +47,7 @@ export function TemplateToolbar({ filters, onChange, onUploadClick }: TemplateTo
       <Button
         type="button"
         onClick={onUploadClick}
-        className="h-10 shrink-0 rounded-xl bg-[#1565C0] px-4 text-[13px] font-bold text-white shadow-xs hover:bg-[#0D47A1]"
+        className="h-9 shrink-0 rounded-lg bg-[#1565C0] px-4 text-[13px] font-semibold text-white shadow-xs hover:bg-[#0D47A1]"
       >
         <Upload />
         Tải lên tài liệu

@@ -6,6 +6,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { toast } from '@/shared/components/feedback/toast.store'
+import { saveBlob } from '@/shared/utils/download'
 import { teacherService } from '../services/teacher.service'
 import type { TeacherListParams, TeacherAllListParams, TeacherUpdateRequest } from '../types'
 
@@ -38,6 +39,17 @@ export function useAllTeachers(params: TeacherAllListParams) {
     queryKey: departmentTeacherKeys.allList(params),
     queryFn: () => teacherService.getAllTeachersList(params),
     placeholderData: keepPreviousData,
+  })
+}
+
+/** Xuất Excel danh sách giảng viên theo bộ lọc đang chọn (GET /teacher/export) rồi tải file về máy */
+export function useExportTeachers() {
+  return useMutation({
+    mutationFn: teacherService.exportTeachers,
+    onSuccess: (file) => {
+      saveBlob(file)
+      toast.success('Xuất file danh sách giảng viên thành công')
+    },
   })
 }
 

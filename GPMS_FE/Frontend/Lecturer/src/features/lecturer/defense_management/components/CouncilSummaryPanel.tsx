@@ -22,12 +22,14 @@ import type {
   RevisionStatus,
 } from '../types'
 import { resultBadge, ScoreCell } from './DefenseScoreBoardCard'
+import { DeviationTrialDialog, type DeviationTarget } from './DeviationTrialDialog'
 import { RevisionReviewDialog } from './RevisionReviewDialog'
 import { StudentMinutesDialog } from './StudentMinutesDialog'
 
 interface CouncilSummaryPanelProps {
   councilPublicId: string
   councilCode: string
+  councilName: string
   members: CouncilMember[]
   // Chủ tịch / Thư ký (vai trò có COMPLETE_DEFENSE / VIEW_COUNCIL_FINAL_SCORES)
   isManager: boolean
@@ -44,7 +46,7 @@ const REVISION_LABEL: Record<RevisionStatus, { label: string; cls: string }> = {
   SUBMITTED: { label: 'Đã nộp – chờ duyệt', cls: 'bg-blue-50 text-[#1565C0] border-blue-200' },
   APPROVED: { label: 'Đã duyệt', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   RETURNED: { label: 'Bị trả lại', cls: 'bg-orange-50 text-orange-700 border-orange-200' },
-  OVERDUE: { label: 'Quá hạn', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+  OVERDUE: { label: 'Quá hạn – Không đạt', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
 }
 
 const ROLE_ORDER = ['CHAIRPERSON', 'SECRETARY', 'COUNCIL_MEMBER']
@@ -76,15 +78,17 @@ function csvScore(entry: DefenseScoreEntry | null | undefined): string {
 export const CouncilSummaryPanel: React.FC<CouncilSummaryPanelProps> = ({
   councilPublicId,
   councilCode,
+  councilName,
   members,
   isManager,
 }) => {
-  const { data: items, isPending, isError } = useCouncilScoreSummary(councilPublicId)
+  const { data: items, isPending, isError, refetch } = useCouncilScoreSummary(councilPublicId)
   const completeMutation = useCompleteDefense()
   const [confirmTarget, setConfirmTarget] = useState<CouncilScoreSummaryItem[] | null>(null)
   const [isBulkRunning, setIsBulkRunning] = useState(false)
   const [revisionTarget, setRevisionTarget] = useState<string | null>(null)
   const [minutesTarget, setMinutesTarget] = useState<string | null>(null)
+  const [deviationTarget, setDeviationTarget] = useState<DeviationTarget | null>(null)
 
   const ids = useMemo(() => (items ?? []).map((i) => i.defenseAssignmentPublicId), [items])
   useDefenseScoreRealtime(ids, isManager, councilPublicId)
@@ -113,6 +117,40 @@ export const CouncilSummaryPanel: React.FC<CouncilSummaryPanelProps> = ({
   // Ô điểm của thành viên: ghép theo tên giảng viên (BE trả CT → TK → UV), không thấy thì theo vị trí
   const memberEntry = (item: CouncilScoreSummaryItem, idx: number) =>
     item.board.council.find((e) => e.teacherName === memberColumns[idx]?.fullName) ?? item.board.council[idx]
+
+  // Ô điểm lệch (Chủ tịch / Thư ký): mở popup xem thử phiếu của đúng người chấm (theo mã giảng viên)
+  const openDeviation = (
+    item: CouncilScoreSummaryItem,
+    group: DeviationTarget['group'],
+    entry: DefenseScoreEntry | null | undefined,
+    roleLabel: string,
+  ) => {
+    const graderPublicId = entry?.graderPublicId
+    return isManager && entry && graderPublicId
+      ? () =>
+          setDeviationTarget({
+            defenseAssignmentPublicId: item.defenseAssignmentPublicId,
+            group,
+            graderPublicId,
+            teacherName: entry.teacherName,
+            roleLabel,
+          })
+      : undefined
+  }
+
+  // Lấy theo dữ liệu mới nhất (bảng điểm cập nhật trực tiếp)
+  const deviationBoard = items.find(
+    (i) => i.defenseAssignmentPublicId === deviationTarget?.defenseAssignmentPublicId,
+  )?.board
+  const deviationEntries = !deviationTarget || !deviationBoard
+    ? []
+    : deviationTarget.group === 'ADVISOR'
+      ? [deviationBoard.advisor, deviationBoard.coAdvisor]
+      : deviationTarget.group === 'EXAMINER'
+        ? deviationBoard.examiners
+        : deviationBoard.council
+  const deviationEntry =
+    deviationEntries.find((e) => e?.graderPublicId === deviationTarget?.graderPublicId) ?? undefined
 
   const handleExport = () => {
     const header = [
@@ -172,7 +210,7 @@ export const CouncilSummaryPanel: React.FC<CouncilSummaryPanelProps> = ({
       <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <div className="flex items-center gap-2">
-            <h4 className="font-extrabold text-[14.5px] text-slate-900">Tổng hợp kết quả bảo vệ — {councilCode}</h4>
+            <h4 className="font-extrabold text-[14.5px] text-slate-900">Tổng hợp kết quả bảo vệ — {councilName}</h4>
             <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
               <Radio className="w-3.5 h-3.5" /> Trực tiếp
             </span>
@@ -184,7 +222,7 @@ export const CouncilSummaryPanel: React.FC<CouncilSummaryPanelProps> = ({
           </div>
           <p className="text-[11.5px] text-slate-500 mt-0.5">
             Điểm GVHD, 2 GVPB và 5 thành viên Hội đồng. Điểm đánh dấu cam là điểm lệch từ 1,5 trở lên, chỉ cảnh báo và
-            vẫn được tính vào điểm trung bình (rê chuột để xem độ lệch).
+            vẫn được tính vào điểm trung bình (rê chuột để xem độ lệch, bấm vào để sửa xem thử).
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -267,16 +305,16 @@ export const CouncilSummaryPanel: React.FC<CouncilSummaryPanelProps> = ({
                     </div>
                   </td>
                   <td className="py-3 px-2 text-center text-blue-700 bg-blue-50/30">
-                    <ScoreCell entry={b.advisor} />
+                    <ScoreCell entry={b.advisor} onOpenDeviation={openDeviation(it, 'ADVISOR', b.advisor, 'GV hướng dẫn')} />
                     {b.coAdvisor && (
                       <div className="mt-0.5" title={`GV đồng hướng dẫn: ${b.coAdvisor.teacherName}`}>
-                        <ScoreCell entry={b.coAdvisor} />
+                        <ScoreCell entry={b.coAdvisor} onOpenDeviation={openDeviation(it, 'ADVISOR', b.coAdvisor, 'GV đồng hướng dẫn')} />
                       </div>
                     )}
                   </td>
                   {[0, 1].map((idx) => (
                     <td key={idx} className="py-3 px-2 text-center bg-purple-50/30 text-purple-900">
-                      <ScoreCell entry={b.examiners[idx]} />
+                      <ScoreCell entry={b.examiners[idx]} onOpenDeviation={openDeviation(it, 'EXAMINER', b.examiners[idx], `GVPB ${idx + 1}`)} />
                       <div className="text-[10px] text-slate-400 truncate max-w-[80px] mx-auto">
                         {b.examiners[idx]?.teacherName.split(' ').slice(-2).join(' ')}
                       </div>
@@ -284,7 +322,10 @@ export const CouncilSummaryPanel: React.FC<CouncilSummaryPanelProps> = ({
                   ))}
                   {memberColumns.map((m, idx) => (
                     <td key={m.memberPublicId} className="py-3 px-2 text-center text-slate-700">
-                      <ScoreCell entry={memberEntry(it, idx)} />
+                      <ScoreCell
+                        entry={memberEntry(it, idx)}
+                        onOpenDeviation={openDeviation(it, 'COUNCIL', memberEntry(it, idx), ROLE_LABEL[m.role])}
+                      />
                     </td>
                   ))}
                   <td className="py-3 px-2 text-center font-extrabold text-[#1565C0] bg-blue-50/30">
@@ -402,6 +443,17 @@ export const CouncilSummaryPanel: React.FC<CouncilSummaryPanelProps> = ({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {deviationTarget && deviationBoard && (
+        <DeviationTrialDialog
+          key={`${deviationTarget.defenseAssignmentPublicId}-${deviationTarget.group}-${deviationTarget.graderPublicId}`}
+          target={deviationTarget}
+          board={deviationBoard}
+          entry={deviationEntry}
+          onStale={() => void refetch()}
+          onClose={() => setDeviationTarget(null)}
+        />
+      )}
 
       <RevisionReviewDialog revisionPublicId={revisionTarget} onClose={() => setRevisionTarget(null)} />
       <StudentMinutesDialog

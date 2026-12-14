@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Eye, Award, MapPin, Plus, Trash2 } from 'lucide-react'
+import { Eye, Award, CalendarClock, MapPin, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/shared/components/ui/button'
 import { Skeleton } from '@/shared/components/ui/skeleton'
 import {
@@ -25,6 +25,8 @@ interface CouncilTableProps {
   onCreate: () => void
   /** Xóa hội đồng (chỉ truyền khi mốc Thành lập hội đồng đang mở) */
   onDelete?: (council: DefenseCouncil) => void
+  /** Sửa ngày giờ bảo vệ của 1 hội đồng (chỉ hiện khi mốc Thành lập hội đồng đang mở) */
+  onEditTime?: (council: DefenseCouncil) => void
   /** false khi mốc chưa mở / đã đóng: khóa ô nhập phòng, ẩn nút tạo và xóa */
   canEdit?: boolean
 }
@@ -35,6 +37,7 @@ export function CouncilTable({
   onViewDetail,
   onCreate,
   onDelete,
+  onEditTime,
   canEdit = true,
 }: CouncilTableProps) {
   const updateLocationMutation = useUpdateCouncilLocation()
@@ -56,7 +59,7 @@ export function CouncilTable({
     <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
       <div className="overflow-x-auto">
         <Table className="w-full text-left border-collapse">
-          <TableHeader className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+          <TableHeader className="bg-slate-100 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-700">
             <TableRow>
               <TableHead className="py-3.5 px-4 w-12 text-center">STT</TableHead>
               <TableHead className="py-3.5 px-4">Hội đồng</TableHead>
@@ -111,20 +114,13 @@ export function CouncilTable({
                       {index + 1}
                     </TableCell>
                     <TableCell className="py-3.5 px-4">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => onViewDetail(c)}
-                          className="font-bold text-slate-800 hover:text-[#1565C0] text-left cursor-pointer"
-                        >
-                          {c.name || c.code}
-                        </button>
-                        {c.status === 'PUBLISHED' && (
-                          <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            Đã công bố
-                          </span>
-                        )}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onViewDetail(c)}
+                        className="font-bold text-slate-800 hover:text-[#1565C0] text-left cursor-pointer"
+                      >
+                        {c.name || c.code}
+                      </button>
                     </TableCell>
                     <TableCell className="py-3.5 px-4 whitespace-nowrap">
                       <div className="font-semibold text-slate-700">
@@ -187,6 +183,18 @@ export function CouncilTable({
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </button>
+                        {/* BE không cho sửa hội đồng đã kết thúc / đã hủy */}
+                        {canEdit && onEditTime && c.status !== 'COMPLETED' && c.status !== 'CANCELLED' && (
+                          <button
+                            type="button"
+                            onClick={() => onEditTime(c)}
+                            className="h-8 w-8 rounded-lg border border-blue-200 bg-white text-[#1565C0] hover:bg-blue-50 inline-flex items-center justify-center transition cursor-pointer"
+                            title="Sửa ngày giờ bảo vệ"
+                            aria-label={`Sửa ngày giờ bảo vệ ${c.name || c.code}`}
+                          >
+                            <CalendarClock className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         {canEdit && onDelete && (
                           <button
                             type="button"

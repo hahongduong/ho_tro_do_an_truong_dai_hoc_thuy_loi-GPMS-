@@ -1,5 +1,6 @@
 package com.example.tlu_gpms_system.features.defense.service.impl;
 
+import com.example.tlu_gpms_system.common.utils.mail.NotificationMailSender;
 import com.example.tlu_gpms_system.features.defense.service.RubricSheetFileService;
 import com.example.tlu_gpms_system.features.defense.service.DefenseLockService;
 import com.example.tlu_gpms_system.common.enums.Role;
@@ -16,7 +17,12 @@ import com.example.tlu_gpms_system.features.account.service.AuthenticationServic
 import com.example.tlu_gpms_system.features.deadline.entity.SemesterDeadline;
 import com.example.tlu_gpms_system.features.deadline.service.DeadlineCheckService;
 import com.example.tlu_gpms_system.features.defense.dto.request.AssignExaminersRequest;
-import com.example.tlu_gpms_system.features.defense.dto.request.ExaminerDecisionRequest;
+import com.example.tlu_gpms_system.features.defense.dto.request.BatchAssignExaminersRequest;
+import com.example.tlu_gpms_system.features.defense.dto.response.ExaminerReviewViewResponse;
+import com.example.tlu_gpms_system.features.defense.service.helper.RubricSheetFile;
+import com.example.tlu_gpms_system.features.account.entity.AcademicTitle;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import com.example.tlu_gpms_system.features.defense.dto.request.ExaminerEvaluationRequest;
 import com.example.tlu_gpms_system.features.defense.dto.request.ScheduleExaminerReviewRequest;
 import com.example.tlu_gpms_system.features.defense.dto.response.CouncilExaminerBoardResponse;
@@ -57,6 +63,7 @@ import com.example.tlu_gpms_system.testreport.UnitTestCase;
 import com.example.tlu_gpms_system.testreport.UnitTestCase.Type;
 import com.example.tlu_gpms_system.testreport.UtcReportExtension;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import com.example.tlu_gpms_system.features.defense.dto.request.ScheduleExaminerReviewBatchRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -73,6 +80,7 @@ import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -118,6 +126,8 @@ class ExaminerReviewServiceImplTest {
     DefenseLockService defenseLockService;
     @Mock
     RubricSheetFileService rubricSheetFileService;
+    @Mock com.example.tlu_gpms_system.features.report.service.ThesisReportService thesisReportService;
+    @Mock NotificationMailSender notificationMailSender;
     @InjectMocks ExaminerReviewServiceImpl service;
 
     private LocalDateTime now;
@@ -207,6 +217,12 @@ class ExaminerReviewServiceImplTest {
     /** Đang trong khung chấm: bắt đầu 10 ngày trước, hết hạn 10 ngày nữa. */
     private void stubWindowOpen() {
         stubWindow(now.minusDays(10), now.plusDays(10));
+    }
+
+    /** Phiếu trả về sau khi nộp: quyết định được xác định theo tổng điểm của phiếu này. */
+    private void stubSavedSheet(String totalScore) {
+        given(evaluationSheetService.saveSheet(any(), any(), any(), any(), any(), eq(true)))
+                .willReturn(submittedSheet(me, totalScore));
     }
 
     private EvaluationSheet submittedSheet(Teacher evaluator, String score) {
@@ -874,6 +890,30 @@ class ExaminerReviewServiceImplTest {
         verify(examinerAssignmentRepository, never()).save(any());
     }
 
+    @Test
+    @UnitTestCase(id = "UTC118", method = "assignExaminers", type = Type.ABNORMAL,
+            precondition = "Council HD01 is published and the viewer is its chairperson. Both examiners Phạm An and Hoàng Dũng have decided \"Đồng ý cho bảo vệ\", so student Lê Trung Đức is already \"Đủ điều kiện bảo vệ\"",
+            input = "defenseAssignmentPublicId = student Lê Trung Đức in council HD01\n" +
+                    "req = {councilMemberPublicId1: Phạm An, councilMemberPublicId2: Vũ Bình}",
+            exception = "Không thể thay Giảng viên phản biện đã nộp phiếu chấm hoặc đã đưa ra quyết định")
+    void UTC118_assignExaminers_replaceDecidedExaminerAfterBothDecided_throwCannotBeReplaced() {
+        assignment.setDefenseStatus(DefenseStatus.READY_FOR_DEFENSE);
+        Teacher teacherX = Teacher.builder().id(30L).account(Account.builder().id(91L).build()).build();
+        DefenseCouncilMember memberX = DefenseCouncilMember.builder().id(14L).council(council).teacher(teacherX)
+                .role(CouncilMemberRole.COUNCIL_MEMBER).build();
+        ExaminerAssignment eaA = replaceableSlot(teacherA, memberA, 1);
+        ExaminerAssignment eaX = replaceableSlot(teacherX, memberX, 2);
+        eaA.setReviewDecision(ExaminerDecision.APPROVED);
+        eaX.setReviewDecision(ExaminerDecision.APPROVED);
+        AssignExaminersRequest req = assignRequest(memberA, memberB);
+        stubAssignBase(List.of(eaA, eaX));
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdWithTeacher(100L)).willReturn(List.of(eaA, eaX));
+
+        assertAppError(() -> service.assignExaminers(assignment.getPublicId(), req), ErrorCode.EXAMINER_CANNOT_BE_REPLACED);
+        verify(examinerAssignmentRepository, never()).deleteAll(any());
+        verify(examinerAssignmentRepository, never()).save(any());
+    }
+
     // ===== getMyExaminerAssignments =====
 
     // getMyExaminerAssignments(String semesterId)
@@ -911,6 +951,33 @@ class ExaminerReviewServiceImplTest {
     }
 
     @Test
+    @UnitTestCase(id = "UTC081", method = "getMyExaminerAssignments", type = Type.NORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức, supervised by Đỗ Cường. The viewer has submitted their review sheet. The supervision score is 8.5 and the supervisor recorded a duplication rate of 12.5% on the final report",
+            input = "semesterId = null",
+            returns = "The review slot shows the supervisor Đỗ Cường without a co-supervisor, the supervision score 8.5, the duplication rate 12.5% and the viewer's organization Trường Đại học FPT")
+    void UTC081_getMyExaminerAssignments_supervisorInfoFromTopic() {
+        stubCurrentTeacher();
+        me.setOrganization("Trường Đại học FPT");
+        given(examinerAssignmentRepository.findAllByTeacherIdWithDetails(7L)).willReturn(List.of(myEa));
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdInWithTeacher(List.of(100L)))
+                .willReturn(List.of(myEa, otherEa));
+        given(evaluationSheetService.findSheetsByTopicIds(List.of(200L), EvaluationType.EXAMINER))
+                .willReturn(List.of(submittedSheet(me, "7.0")));
+        given(evaluationSheetService.findThesisScores(List.of(200L))).willReturn(List.of(
+                ThesisScore.builder().thesisTopic(topic).advisorScore(new BigDecimal("8.5")).build()));
+        given(thesisReportService.findPlagiarismRates(List.of(200L))).willReturn(Map.of(200L, 12.5));
+        stubWindowOpen();
+
+        MyExaminerAssignmentResponse r = service.getMyExaminerAssignments(null).get(0);
+
+        assertThat(r.getSupervisorName()).isEqualTo("Đỗ Cường");
+        assertThat(r.getCoSupervisorName()).isNull();
+        assertThat(r.getAdvisorScore()).isEqualByComparingTo("8.5");
+        assertThat(r.getPlagiarismRate()).isEqualTo(12.5);
+        assertThat(r.getExaminerOrganization()).isEqualTo("Trường Đại học FPT");
+    }
+
+    @Test
     @UnitTestCase(id = "UTC032", method = "getMyExaminerAssignments", type = Type.BOUNDARY,
             precondition = "Giảng viên Nguyễn Văn Hùng has no review slot",
             input = "semesterId = null",
@@ -945,55 +1012,67 @@ class ExaminerReviewServiceImplTest {
         assertThat(result.get(0).getCoExaminer()).isNull();
     }
 
-    // ===== scheduleExaminerReview =====
+    // ===== scheduleExaminerReviewBatch: 1 sinh viên =====
 
     private void stubScheduleDeadline() {
         given(deadlineCheckService.getGvpbNopNhanXetDeadline(5L)).willReturn(Optional.of(
-                deadline(LocalDateTime.of(2026, 12, 1, 0, 0), LocalDateTime.of(2026, 12, 20, 23, 59))));
+                deadline(LocalDateTime.of(2099, 12, 1, 0, 0), LocalDateTime.of(2099, 12, 20, 23, 59))));
     }
 
-    // scheduleExaminerReview(UUID examinerAssignmentPublicId, ScheduleExaminerReviewRequest req)
+    /** Xếp lịch chung của Hội đồng HD01 cho đúng 1 suất phản biện (cách xếp lịch duy nhất còn lại) */
+    private void scheduleOne(UUID examinerAssignmentPublicId, ScheduleExaminerReviewRequest req) {
+        service.scheduleExaminerReviewBatch(council.getPublicId(), ScheduleExaminerReviewBatchRequest.builder()
+                .examinerAssignmentPublicIds(List.of(examinerAssignmentPublicId))
+                .reviewDate(req.getReviewDate())
+                .reviewStartTime(req.getReviewStartTime())
+                .reviewEndTime(req.getReviewEndTime())
+                .reviewLocation(req.getReviewLocation())
+                .reviewNote(req.getReviewNote())
+                .build());
+    }
+
+    // scheduleExaminerReviewBatch với 1 sinh viên (không còn API xếp lịch riêng): kiểm tra giờ, mốc, quyền
     @Test
-    @UnitTestCase(id = "UTC034", method = "scheduleExaminerReview", type = Type.NORMAL,
-            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức (\"Đã gán vào hội đồng\"). The review milestone runs from 01/12/2026 to 20/12/2026 and is open",
+    @UnitTestCase(id = "UTC034", method = "scheduleExaminerReviewBatch", type = Type.NORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức (\"Đã gán vào hội đồng\"). The review milestone runs from 01/12/2099 to 20/12/2099 and is open",
             input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {reviewDate: 05/12/2026, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"  Phòng 302 \", reviewNote: \"  Mang theo bản in  \"}",
-            returns = "The review schedule is saved: 05/12/2026 from 08:00 to 09:00 in Phòng 302 with the note \"Mang theo bản in\" (extra spaces removed)",
-            log = "Student: \"Lịch phản biện 1 với GVPB Nguyễn Văn Hùng: ngày 05/12/2026, 08:00 - 09:00, tại Phòng 302.\"")
-    void UTC034_scheduleExaminerReview_validRequest_saveScheduleAndNotify() {
+                    "req = {reviewDate: 05/12/2099, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"  Phòng 302 \", reviewNote: \"  Mang theo bản in  \"}",
+            returns = "The review schedule is saved: 05/12/2099 from 08:00 to 09:00 in Phòng 302 with the note \"Mang theo bản in\" (extra spaces removed)",
+            log = "Student: \"Lịch phản biện 1 với GVPB Nguyễn Văn Hùng: ngày 05/12/2099, 08:00 - 09:00, tại Phòng 302.\"")
+    void UTC034_scheduleExaminerReviewBatch_validRequest_saveScheduleAndNotify() {
         stubMyEa();
         stubScheduleDeadline();
 
-        service.scheduleExaminerReview(myEa.getPublicId(),
-                scheduleRequest(LocalDate.of(2026, 12, 5), LocalTime.of(8, 0), LocalTime.of(9, 0),
+        scheduleOne(myEa.getPublicId(),
+                scheduleRequest(LocalDate.of(2099, 12, 5), LocalTime.of(8, 0), LocalTime.of(9, 0),
                         "  Phòng 302 ", "  Mang theo bản in  "));
 
         verify(deadlineCheckService).checkGvpbNopNhanXet(eq(5L));
         verify(examinerAssignmentRepository).save(myEa);
-        assertThat(myEa.getReviewDate()).isEqualTo(LocalDate.of(2026, 12, 5));
+        assertThat(myEa.getReviewDate()).isEqualTo(LocalDate.of(2099, 12, 5));
         assertThat(myEa.getReviewStartTime()).isEqualTo(LocalTime.of(8, 0));
         assertThat(myEa.getReviewEndTime()).isEqualTo(LocalTime.of(9, 0));
         assertThat(myEa.getReviewLocation()).isEqualTo("Phòng 302");
         assertThat(myEa.getReviewNote()).isEqualTo("Mang theo bản in");
         assertThat(myEa.getScheduledAt()).isNotNull();
         verify(notificationService).pushNotification(eq(
-                "Lịch phản biện 1 với GVPB Nguyễn Văn Hùng: ngày 05/12/2026, 08:00 - 09:00, tại Phòng 302."),
+                "Lịch phản biện 1 với GVPB Nguyễn Văn Hùng: ngày 05/12/2099, 08:00 - 09:00, tại Phòng 302."),
                 eq(studentAccount));
     }
 
     @Test
-    @UnitTestCase(id = "UTC035", method = "scheduleExaminerReview", type = Type.NORMAL,
-            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone runs from 01/12/2026 to 20/12/2026 and is open",
+    @UnitTestCase(id = "UTC035", method = "scheduleExaminerReviewBatch", type = Type.NORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone runs from 01/12/2099 to 20/12/2099 and is open",
             input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {reviewDate: 05/12/2026, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
+                    "req = {reviewDate: 05/12/2099, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
             returns = "The schedule is saved without a note")
-    void UTC035_scheduleExaminerReview_noteNull_saveWithoutNote() {
+    void UTC035_scheduleExaminerReviewBatch_noteNull_saveWithoutNote() {
         myEa.setReviewNote("Ghi chú cũ");
         stubMyEa();
         stubScheduleDeadline();
 
-        service.scheduleExaminerReview(myEa.getPublicId(),
-                scheduleRequest(LocalDate.of(2026, 12, 5), LocalTime.of(8, 0), LocalTime.of(9, 0), "Phòng 302", null));
+        scheduleOne(myEa.getPublicId(),
+                scheduleRequest(LocalDate.of(2099, 12, 5), LocalTime.of(8, 0), LocalTime.of(9, 0), "Phòng 302", null));
 
         verify(examinerAssignmentRepository).save(myEa);
         assertThat(myEa.getReviewNote()).isNull();
@@ -1001,151 +1080,135 @@ class ExaminerReviewServiceImplTest {
     }
 
     @Test
-    @UnitTestCase(id = "UTC036", method = "scheduleExaminerReview", type = Type.BOUNDARY,
-            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone runs from 01/12/2026 to 20/12/2026 and is open",
+    @UnitTestCase(id = "UTC036", method = "scheduleExaminerReviewBatch", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone runs from 01/12/2099 to 20/12/2099 and is open",
             input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {reviewDate: 01/12/2026, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
+                    "req = {reviewDate: 01/12/2099, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
             returns = "The schedule on the first day of the milestone is accepted and saved")
-    void UTC036_scheduleExaminerReview_dateEqualsMilestoneStart_accepted() {
+    void UTC036_scheduleExaminerReviewBatch_dateEqualsMilestoneStart_accepted() {
         stubMyEa();
         stubScheduleDeadline();
 
-        service.scheduleExaminerReview(myEa.getPublicId(),
-                scheduleRequest(LocalDate.of(2026, 12, 1), LocalTime.of(8, 0), LocalTime.of(9, 0), "Phòng 302", null));
+        scheduleOne(myEa.getPublicId(),
+                scheduleRequest(LocalDate.of(2099, 12, 1), LocalTime.of(8, 0), LocalTime.of(9, 0), "Phòng 302", null));
 
         verify(examinerAssignmentRepository).save(myEa);
-        assertThat(myEa.getReviewDate()).isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(myEa.getReviewDate()).isEqualTo(LocalDate.of(2099, 12, 1));
     }
 
     @Test
-    @UnitTestCase(id = "UTC037", method = "scheduleExaminerReview", type = Type.BOUNDARY,
-            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone runs from 01/12/2026 to 20/12/2026 and is open",
+    @UnitTestCase(id = "UTC037", method = "scheduleExaminerReviewBatch", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone runs from 01/12/2099 to 20/12/2099 and is open",
             input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {reviewDate: 20/12/2026, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
+                    "req = {reviewDate: 20/12/2099, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
             returns = "The schedule on the last day of the milestone is accepted and saved")
-    void UTC037_scheduleExaminerReview_dateEqualsMilestoneEnd_accepted() {
+    void UTC037_scheduleExaminerReviewBatch_dateEqualsMilestoneEnd_accepted() {
         stubMyEa();
         stubScheduleDeadline();
 
-        service.scheduleExaminerReview(myEa.getPublicId(),
-                scheduleRequest(LocalDate.of(2026, 12, 20), LocalTime.of(8, 0), LocalTime.of(9, 0), "Phòng 302", null));
+        scheduleOne(myEa.getPublicId(),
+                scheduleRequest(LocalDate.of(2099, 12, 20), LocalTime.of(8, 0), LocalTime.of(9, 0), "Phòng 302", null));
 
         verify(examinerAssignmentRepository).save(myEa);
-        assertThat(myEa.getReviewDate()).isEqualTo(LocalDate.of(2026, 12, 20));
+        assertThat(myEa.getReviewDate()).isEqualTo(LocalDate.of(2099, 12, 20));
     }
 
     @Test
-    @UnitTestCase(id = "UTC038", method = "scheduleExaminerReview", type = Type.BOUNDARY,
-            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone runs from 01/12/2026 to 20/12/2026 and is open",
+    @UnitTestCase(id = "UTC038", method = "scheduleExaminerReviewBatch", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone runs from 01/12/2099 to 20/12/2099 and is open",
             input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {reviewDate: 05/12/2026, reviewStartTime: 09:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
+                    "req = {reviewDate: 05/12/2099, reviewStartTime: 09:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
             exception = "Giờ bắt đầu phản biện phải trước giờ kết thúc")
-    void UTC038_scheduleExaminerReview_startEqualsEnd_throwAppException() {
-        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2026, 12, 5), LocalTime.of(9, 0),
+    void UTC038_scheduleExaminerReviewBatch_startEqualsEnd_throwAppException() {
+        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2099, 12, 5), LocalTime.of(9, 0),
                 LocalTime.of(9, 0), "Phòng 302", null);
         stubMyEa();
         stubScheduleDeadline();
 
-        assertAppError(() -> service.scheduleExaminerReview(myEa.getPublicId(), req),
+        assertAppError(() -> scheduleOne(myEa.getPublicId(), req),
                 ErrorCode.EXAMINER_REVIEW_TIME_INVALID);
         verify(examinerAssignmentRepository, never()).save(any());
     }
 
     @Test
-    @UnitTestCase(id = "UTC039", method = "scheduleExaminerReview", type = Type.ABNORMAL,
-            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone runs from 01/12/2026 to 20/12/2026 and is open",
+    @UnitTestCase(id = "UTC039", method = "scheduleExaminerReviewBatch", type = Type.ABNORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone runs from 01/12/2099 to 20/12/2099 and is open",
             input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {reviewDate: 30/11/2026, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
-            exception = "Ngày phản biện phải nằm trong khoảng 01/12/2026 - 20/12/2026")
-    void UTC039_scheduleExaminerReview_dateBeforeMilestone_throwAppException() {
-        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2026, 11, 30), LocalTime.of(8, 0),
+                    "req = {reviewDate: 30/11/2099, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
+            exception = "Ngày phản biện phải nằm trong khoảng 01/12/2099 - 20/12/2099")
+    void UTC039_scheduleExaminerReviewBatch_dateBeforeMilestone_throwAppException() {
+        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2099, 11, 30), LocalTime.of(8, 0),
                 LocalTime.of(9, 0), "Phòng 302", null);
         stubMyEa();
         stubScheduleDeadline();
 
-        assertAppError(() -> service.scheduleExaminerReview(myEa.getPublicId(), req),
-                ErrorCode.EXAMINER_REVIEW_DATE_OUT_OF_RANGE, "Ngày phản biện phải nằm trong khoảng 01/12/2026 - 20/12/2026");
+        assertAppError(() -> scheduleOne(myEa.getPublicId(), req),
+                ErrorCode.EXAMINER_REVIEW_DATE_OUT_OF_RANGE, "Ngày phản biện phải nằm trong khoảng 01/12/2099 - 20/12/2099");
         verify(examinerAssignmentRepository, never()).save(any());
     }
 
     @Test
-    @UnitTestCase(id = "UTC040", method = "scheduleExaminerReview", type = Type.ABNORMAL,
-            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone runs from 01/12/2026 to 20/12/2026 and is open",
+    @UnitTestCase(id = "UTC040", method = "scheduleExaminerReviewBatch", type = Type.ABNORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone runs from 01/12/2099 to 20/12/2099 and is open",
             input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {reviewDate: 21/12/2026, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
-            exception = "Ngày phản biện phải nằm trong khoảng 01/12/2026 - 20/12/2026")
-    void UTC040_scheduleExaminerReview_dateAfterMilestone_throwAppException() {
-        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2026, 12, 21), LocalTime.of(8, 0),
+                    "req = {reviewDate: 21/12/2099, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
+            exception = "Ngày phản biện phải nằm trong khoảng 01/12/2099 - 20/12/2099")
+    void UTC040_scheduleExaminerReviewBatch_dateAfterMilestone_throwAppException() {
+        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2099, 12, 21), LocalTime.of(8, 0),
                 LocalTime.of(9, 0), "Phòng 302", null);
         stubMyEa();
         stubScheduleDeadline();
 
-        assertAppError(() -> service.scheduleExaminerReview(myEa.getPublicId(), req),
-                ErrorCode.EXAMINER_REVIEW_DATE_OUT_OF_RANGE, "Ngày phản biện phải nằm trong khoảng 01/12/2026 - 20/12/2026");
+        assertAppError(() -> scheduleOne(myEa.getPublicId(), req),
+                ErrorCode.EXAMINER_REVIEW_DATE_OUT_OF_RANGE, "Ngày phản biện phải nằm trong khoảng 01/12/2099 - 20/12/2099");
         verify(examinerAssignmentRepository, never()).save(any());
     }
 
     @Test
-    @UnitTestCase(id = "UTC041", method = "scheduleExaminerReview", type = Type.ABNORMAL,
+    @UnitTestCase(id = "UTC041", method = "scheduleExaminerReviewBatch", type = Type.ABNORMAL,
             precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The semester has not set the review milestone",
             input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {reviewDate: 05/12/2026, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
+                    "req = {reviewDate: 05/12/2099, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
             exception = "Mốc thời hạn chưa được thiết lập cho học kỳ này")
-    void UTC041_scheduleExaminerReview_deadlineNotConfigured_throwAppException() {
-        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2026, 12, 5), LocalTime.of(8, 0),
+    void UTC041_scheduleExaminerReviewBatch_deadlineNotConfigured_throwAppException() {
+        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2099, 12, 5), LocalTime.of(8, 0),
                 LocalTime.of(9, 0), "Phòng 302", null);
         stubMyEa();
         given(deadlineCheckService.getGvpbNopNhanXetDeadline(5L)).willReturn(Optional.empty());
 
-        assertAppError(() -> service.scheduleExaminerReview(myEa.getPublicId(), req), ErrorCode.DEADLINE_NOT_CONFIGURED);
+        assertAppError(() -> scheduleOne(myEa.getPublicId(), req), ErrorCode.DEADLINE_NOT_CONFIGURED);
         verify(examinerAssignmentRepository, never()).save(any());
     }
 
     @Test
-    @UnitTestCase(id = "UTC042", method = "scheduleExaminerReview", type = Type.ABNORMAL,
-            precondition = "Student Lê Trung Đức already has a defense slot (\"Đã xếp ca bảo vệ\"); Giảng viên Nguyễn Văn Hùng is his examiner 1",
-            input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {reviewDate: 05/12/2026, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
-            exception = "Sinh viên đã được xếp ca bảo vệ, đã hoàn tất hoặc không còn thực hiện đồ án, không thể thay đổi phản biện")
-    void UTC042_scheduleExaminerReview_reviewLocked_throwAppException() {
-        assignment.setDefenseStatus(DefenseStatus.SCHEDULED);
-        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2026, 12, 5), LocalTime.of(8, 0),
-                LocalTime.of(9, 0), "Phòng 302", null);
-        stubMyEa();
-
-        assertAppError(() -> service.scheduleExaminerReview(myEa.getPublicId(), req), ErrorCode.EXAMINER_REVIEW_LOCKED);
-        verify(examinerAssignmentRepository, never()).save(any());
-    }
-
-    @Test
-    @UnitTestCase(id = "UTC043", method = "scheduleExaminerReview", type = Type.ABNORMAL,
+    @UnitTestCase(id = "UTC043", method = "scheduleExaminerReviewBatch", type = Type.ABNORMAL,
             precondition = "The review slot belongs to Giảng viên Phạm An, not to the logged-in Giảng viên Nguyễn Văn Hùng",
             input = "examinerAssignmentPublicId = review slot of Phạm An for student Lê Trung Đức\n" +
-                    "req = {reviewDate: 05/12/2026, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
+                    "req = {reviewDate: 05/12/2099, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
             exception = "Bạn không phải là Giảng viên phản biện được phân công cho sinh viên này")
-    void UTC043_scheduleExaminerReview_notMySlot_throwAppException() {
-        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2026, 12, 5), LocalTime.of(8, 0),
+    void UTC043_scheduleExaminerReviewBatch_notMySlot_throwAppException() {
+        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2099, 12, 5), LocalTime.of(8, 0),
                 LocalTime.of(9, 0), "Phòng 302", null);
         given(examinerAssignmentRepository.findByPublicIdWithDetails(otherEa.getPublicId())).willReturn(Optional.of(otherEa));
         stubCurrentTeacher();
 
-        assertAppError(() -> service.scheduleExaminerReview(otherEa.getPublicId(), req), ErrorCode.NOT_ASSIGNED_EXAMINER);
+        assertAppError(() -> scheduleOne(otherEa.getPublicId(), req), ErrorCode.NOT_ASSIGNED_EXAMINER);
         verify(examinerAssignmentRepository, never()).save(any());
     }
 
     @Test
-    @UnitTestCase(id = "UTC044", method = "scheduleExaminerReview", type = Type.ABNORMAL,
+    @UnitTestCase(id = "UTC044", method = "scheduleExaminerReviewBatch", type = Type.ABNORMAL,
             precondition = "No review slot matches the given identifier",
             input = "examinerAssignmentPublicId = non-existent review slot identifier\n" +
-                    "req = {reviewDate: 05/12/2026, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
+                    "req = {reviewDate: 05/12/2099, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
             exception = "Không tìm thấy phân công phản biện")
-    void UTC044_scheduleExaminerReview_slotNotFound_throwAppException() {
+    void UTC044_scheduleExaminerReviewBatch_slotNotFound_throwAppException() {
         UUID missing = UUID.randomUUID();
-        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2026, 12, 5), LocalTime.of(8, 0),
+        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2099, 12, 5), LocalTime.of(8, 0),
                 LocalTime.of(9, 0), "Phòng 302", null);
         given(examinerAssignmentRepository.findByPublicIdWithDetails(missing)).willReturn(Optional.empty());
 
-        assertAppError(() -> service.scheduleExaminerReview(missing, req), ErrorCode.EXAMINER_ASSIGNMENT_NOT_FOUND);
+        assertAppError(() -> scheduleOne(missing, req), ErrorCode.EXAMINER_ASSIGNMENT_NOT_FOUND);
     }
 
     // ===== getMyEvaluation =====
@@ -1225,12 +1288,13 @@ class ExaminerReviewServiceImplTest {
             precondition = "Giảng viên Nguyễn Văn Hùng is the only examiner assigned so far to student Lê Trung Đức. The marking period is open",
             input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
                     "req = {criteriaScores: [], generalComment: \"Đồ án đạt yêu cầu\", question1: \" Câu hỏi 1 \", question2: \"Câu hỏi 2\", decision: APPROVED, submit: true}",
-            returns = "The review sheet is submitted with the comment \"Đồ án đạt yêu cầu\"; questions are saved without extra spaces and the decision \"Đồng ý cho bảo vệ\" is recorded. The student's result is not changed yet because the second examiner is missing")
+            returns = "The review sheet is submitted with the comment \"Đồ án đạt yêu cầu\"; questions are saved without extra spaces and the decision \"Đồng ý cho bảo vệ\" is recorded from the sheet score 8.0. The student's result is not changed yet because the second examiner is missing")
     void UTC048_saveEvaluation_submitWithOneExaminer_saveSheetAndDecision() {
         ExaminerEvaluationRequest req = evalRequest("Đồ án đạt yêu cầu", " Câu hỏi 1 ", "Câu hỏi 2",
                 ExaminerDecision.APPROVED, true);
         stubMyEa();
         stubWindowOpen();
+        stubSavedSheet("8.0");
         given(examinerAssignmentRepository.findAllByDefenseAssignmentIdWithTeacher(100L)).willReturn(List.of(myEa));
 
         service.saveEvaluation(myEa.getPublicId(), req);
@@ -1281,6 +1345,7 @@ class ExaminerReviewServiceImplTest {
         ExaminerEvaluationRequest req = evalRequest("Đạt", "Câu hỏi 1", "Câu hỏi 2", ExaminerDecision.APPROVED, true);
         stubMyEa();
         stubWindowOpen();
+        stubSavedSheet("7.0");
         stubEvaluate(List.of(submittedSheet(me, "7.0"), submittedSheet(teacherA, "8.0")));
         given(memberRepository.findAllByCouncilIdWithTeacherDetails(1L)).willReturn(List.of(chairMember, memberA));
 
@@ -1311,6 +1376,7 @@ class ExaminerReviewServiceImplTest {
         ExaminerEvaluationRequest req = evalRequest("Tạm", "Câu hỏi 1", "Câu hỏi 2", ExaminerDecision.APPROVED, true);
         stubMyEa();
         stubWindowOpen();
+        stubSavedSheet("5.5");
         stubEvaluate(List.of(submittedSheet(me, "5.5"), submittedSheet(teacherA, "5.0")));
 
         service.saveEvaluation(myEa.getPublicId(), req);
@@ -1336,6 +1402,7 @@ class ExaminerReviewServiceImplTest {
         ExaminerEvaluationRequest req = evalRequest("Đạt", "Câu hỏi 1", "Câu hỏi 2", ExaminerDecision.APPROVED, true);
         stubMyEa();
         stubWindowOpen();
+        stubSavedSheet("6.0");
         stubEvaluate(List.of(submittedSheet(me, "6.0"), submittedSheet(teacherA, "5.0")));
         given(memberRepository.findAllByCouncilIdWithTeacherDetails(1L)).willReturn(List.of());
 
@@ -1351,12 +1418,13 @@ class ExaminerReviewServiceImplTest {
             precondition = "Student Lê Trung Đức has 2 examiners; Phạm An approved. No sheet has been submitted yet. The marking period is open",
             input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
                     "req = {criteriaScores: [], generalComment: \"Chưa đạt\", question1: \"Câu hỏi 1\", question2: \"Câu hỏi 2\", decision: REJECTED, submit: true}",
-            returns = "One examiner disagrees, so the student fails the review right away (status \"Không đạt phản biện\") even though the review score is not available yet")
+            returns = "The sheet score 5.0 is below 5.5, so the examiner disagrees and the student fails the review right away (status \"Không đạt phản biện\") even though the review score is not available yet")
     void UTC053_saveEvaluation_oneRejected_failedReview() {
         otherEa.setReviewDecision(ExaminerDecision.APPROVED);
         ExaminerEvaluationRequest req = evalRequest("Chưa đạt", "Câu hỏi 1", "Câu hỏi 2", ExaminerDecision.REJECTED, true);
         stubMyEa();
         stubWindowOpen();
+        stubSavedSheet("5.0");
         stubEvaluate(List.of());
 
         service.saveEvaluation(myEa.getPublicId(), req);
@@ -1377,6 +1445,7 @@ class ExaminerReviewServiceImplTest {
         ExaminerEvaluationRequest req = evalRequest("Đạt", "Câu hỏi 1", "Câu hỏi 2", ExaminerDecision.APPROVED, true);
         stubMyEa();
         stubWindowOpen();
+        stubSavedSheet("7.0");
         stubEvaluate(List.of(submittedSheet(me, "7.0")));
 
         service.saveEvaluation(myEa.getPublicId(), req);
@@ -1401,6 +1470,7 @@ class ExaminerReviewServiceImplTest {
         ExaminerEvaluationRequest req = evalRequest("Cập nhật", "Câu hỏi 1", "Câu hỏi 2", ExaminerDecision.APPROVED, true);
         stubMyEa();
         stubWindowOpen();
+        stubSavedSheet("7.0");
         stubEvaluate(List.of());
 
         service.saveEvaluation(myEa.getPublicId(), req);
@@ -1424,6 +1494,7 @@ class ExaminerReviewServiceImplTest {
         assignment.setDefenseStatus(DefenseStatus.SCHEDULED);
         ExaminerEvaluationRequest req = evalRequest("Sửa điểm", null, null, null, true);
         stubMyEa();
+        stubSavedSheet("7.0");
         given(deadlineCheckService.isToChucHoiDongBaoVeOpen(5L)).willReturn(true);
         stubEvaluate(List.of(submittedSheet(me, "7.0"), submittedSheet(teacherA, "8.0")));
 
@@ -1467,21 +1538,6 @@ class ExaminerReviewServiceImplTest {
         given(deadlineCheckService.isToChucHoiDongBaoVeOpen(5L)).willReturn(true);
 
         assertAppError(() -> service.saveEvaluation(myEa.getPublicId(), req), ErrorCode.EXAMINER_DEFENSE_EDIT_INVALID);
-        verify(evaluationSheetService, never()).saveSheet(any(), any(), any(), any(), any(), anyBoolean());
-    }
-
-    @Test
-    @UnitTestCase(id = "UTC059", method = "saveEvaluation", type = Type.ABNORMAL,
-            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The marking period is open",
-            input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {criteriaScores: [], generalComment: \"Đạt\", question1: \"Câu hỏi 1\", question2: \"Câu hỏi 2\", decision: PENDING, submit: true}",
-            exception = "Quyết định phản biện chỉ được là Đồng ý (APPROVED) hoặc Không đồng ý (REJECTED)")
-    void UTC059_saveEvaluation_decisionPending_throwAppException() {
-        ExaminerEvaluationRequest req = evalRequest("Đạt", "Câu hỏi 1", "Câu hỏi 2", ExaminerDecision.PENDING, true);
-        stubMyEa();
-        stubWindowOpen();
-
-        assertAppError(() -> service.saveEvaluation(myEa.getPublicId(), req), ErrorCode.EXAMINER_DECISION_INVALID);
         verify(evaluationSheetService, never()).saveSheet(any(), any(), any(), any(), any(), anyBoolean());
     }
 
@@ -1580,78 +1636,211 @@ class ExaminerReviewServiceImplTest {
         verify(evaluationSheetService, never()).saveSheet(any(), any(), any(), any(), any(), anyBoolean());
     }
 
-    // ===== decide =====
-
-    // decide(UUID examinerAssignmentPublicId, ExaminerDecisionRequest req)
     @Test
-    @UnitTestCase(id = "UTC066", method = "decide", type = Type.NORMAL,
-            precondition = "Giảng viên Nguyễn Văn Hùng is the only examiner assigned so far to student Lê Trung Đức and has not decided. The marking period is open",
-            input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {decision: APPROVED}",
-            returns = "The decision \"Đồng ý cho bảo vệ\" is recorded with the decision time")
-    void UTC066_decide_newDecision_saveDecision() {
+    @UnitTestCase(id = "UTC059", method = "saveEvaluation", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is the only examiner assigned so far to student Lê Trung Đức. The marking period is open",
+            input = "submit with decision: REJECTED, sheet score 8.0",
+            returns = "The decision sent by the client is ignored: the score 8.0 gives \"Đồng ý cho bảo vệ\"")
+    void UTC059_saveEvaluation_clientDecisionIgnored_followScore() {
         stubMyEa();
         stubWindowOpen();
+        stubSavedSheet("8.0");
         given(examinerAssignmentRepository.findAllByDefenseAssignmentIdWithTeacher(100L)).willReturn(List.of(myEa));
 
-        service.decide(myEa.getPublicId(), ExaminerDecisionRequest.builder().decision(ExaminerDecision.APPROVED).build());
+        service.saveEvaluation(myEa.getPublicId(),
+                evalRequest("Nhận xét", "Câu hỏi 1", "Câu hỏi 2", ExaminerDecision.REJECTED, true));
 
         assertThat(myEa.currentDecision()).isEqualTo(ExaminerDecision.APPROVED);
         assertThat(myEa.getDecidedAt()).isNotNull();
-        verify(examinerAssignmentRepository).save(myEa);
     }
 
     @Test
-    @UnitTestCase(id = "UTC067", method = "decide", type = Type.BOUNDARY,
-            precondition = "Giảng viên Nguyễn Văn Hùng has already decided \"Đồng ý cho bảo vệ\". The marking period is open",
-            input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {decision: APPROVED}",
-            returns = "Nothing is saved because the decision is unchanged and the decision time stays the same")
-    void UTC067_decide_sameDecision_notSavedAgain() {
-        LocalDateTime decidedAt = now.minusDays(1);
+    @UnitTestCase(id = "UTC066", method = "saveEvaluation", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is the only examiner assigned so far to student Lê Trung Đức. The marking period is open",
+            input = "submit, sheet score 5.5",
+            returns = "Exactly 5.5 is eligible: \"Đồng ý cho bảo vệ\"")
+    void UTC066_saveEvaluation_scoreEqualsPass_approved() {
+        stubMyEa();
+        stubWindowOpen();
+        stubSavedSheet("5.5");
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdWithTeacher(100L)).willReturn(List.of(myEa));
+
+        service.saveEvaluation(myEa.getPublicId(),
+                evalRequest("Nhận xét", "Câu hỏi 1", "Câu hỏi 2", null, true));
+
+        assertThat(myEa.currentDecision()).isEqualTo(ExaminerDecision.APPROVED);
+        assertThat(myEa.getDecidedAt()).isNotNull();
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC067", method = "saveEvaluation", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is the only examiner assigned so far to student Lê Trung Đức. The marking period is open",
+            input = "submit with decision: APPROVED, sheet score 5.44 (shown as 5.4)",
+            returns = "5.4 is not eligible: \"Không đồng ý cho bảo vệ\"")
+    void UTC067_saveEvaluation_scoreBelowPass_rejected() {
+        stubMyEa();
+        stubWindowOpen();
+        stubSavedSheet("5.44");
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdWithTeacher(100L)).willReturn(List.of(myEa));
+
+        service.saveEvaluation(myEa.getPublicId(),
+                evalRequest("Nhận xét", "Câu hỏi 1", "Câu hỏi 2", ExaminerDecision.APPROVED, true));
+
+        assertThat(myEa.currentDecision()).isEqualTo(ExaminerDecision.REJECTED);
+        assertThat(myEa.getDecidedAt()).isNotNull();
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC068", method = "saveEvaluation", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is the only examiner assigned so far to student Lê Trung Đức. The marking period is open",
+            input = "submit, sheet score 5.45 (shown as 5.5)",
+            returns = "The score is rounded like on screen, so 5.45 counts as 5.5 and is eligible")
+    void UTC068_saveEvaluation_scoreRoundsUpToPass_approved() {
+        stubMyEa();
+        stubWindowOpen();
+        stubSavedSheet("5.45");
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdWithTeacher(100L)).willReturn(List.of(myEa));
+
+        service.saveEvaluation(myEa.getPublicId(),
+                evalRequest("Nhận xét", "Câu hỏi 1", "Câu hỏi 2", null, true));
+
+        assertThat(myEa.currentDecision()).isEqualTo(ExaminerDecision.APPROVED);
+        assertThat(myEa.getDecidedAt()).isNotNull();
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC069", method = "saveEvaluation", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is the only examiner assigned so far to student Lê Trung Đức. The examiner had approved with a higher score. The marking period is open",
+            input = "resubmit, sheet score 4.0",
+            returns = "The decision changes to \"Không đồng ý cho bảo vệ\"")
+    void UTC069_saveEvaluation_resubmitLowerScore_decisionChanges() {
         myEa.setReviewDecision(ExaminerDecision.APPROVED);
-        myEa.setDecidedAt(decidedAt);
+        stubMyEa();
+        stubWindowOpen();
+        stubSavedSheet("4.0");
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdWithTeacher(100L)).willReturn(List.of(myEa));
+
+        service.saveEvaluation(myEa.getPublicId(),
+                evalRequest("Nhận xét", "Câu hỏi 1", "Câu hỏi 2", null, true));
+
+        assertThat(myEa.currentDecision()).isEqualTo(ExaminerDecision.REJECTED);
+        assertThat(myEa.getDecidedAt()).isNotNull();
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC089", method = "saveEvaluation", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng has an old decision \"Đồng ý cho bảo vệ\" chosen before any sheet was submitted. The marking period is open",
+            input = "save a draft",
+            returns = "A draft has no score, so the decision goes back to \"Chưa quyết định\" without a decision time")
+    void UTC089_saveEvaluation_draft_clearOldDecision() {
+        myEa.setReviewDecision(ExaminerDecision.APPROVED);
+        myEa.setDecidedAt(now.minusDays(1));
         stubMyEa();
         stubWindowOpen();
         given(examinerAssignmentRepository.findAllByDefenseAssignmentIdWithTeacher(100L)).willReturn(List.of(myEa));
 
-        service.decide(myEa.getPublicId(), ExaminerDecisionRequest.builder().decision(ExaminerDecision.APPROVED).build());
+        service.saveEvaluation(myEa.getPublicId(), evalRequest(null, null, null, null, false));
 
-        verify(examinerAssignmentRepository, never()).save(any());
-        assertThat(myEa.getDecidedAt()).isEqualTo(decidedAt);
+        assertThat(myEa.currentDecision()).isEqualTo(ExaminerDecision.PENDING);
+        assertThat(myEa.getDecidedAt()).isNull();
     }
 
     @Test
-    @UnitTestCase(id = "UTC068", method = "decide", type = Type.ABNORMAL,
-            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức",
-            input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {decision: PENDING}",
-            exception = "Quyết định phản biện chỉ được là Đồng ý (APPROVED) hoặc Không đồng ý (REJECTED)")
-    void UTC068_decide_decisionPending_throwAppException() {
-        assertAppError(() -> service.decide(myEa.getPublicId(),
-                        ExaminerDecisionRequest.builder().decision(ExaminerDecision.PENDING).build()),
-                ErrorCode.EXAMINER_DECISION_INVALID);
-        verifyNoInteractions(examinerAssignmentRepository);
-    }
-
-    @Test
-    @UnitTestCase(id = "UTC069", method = "decide", type = Type.ABNORMAL,
-            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The marking period has not started yet (starts in 5 days)",
-            input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
-                    "req = {decision: REJECTED}",
-            exception = "Chỉ được chấm / quyết định phản biện từ <start of the marking period> đến <end of the marking period>")
-    void UTC069_decide_gradingClosed_throwAppException() {
-        LocalDateTime gvpbStart = now.plusDays(5);
-        LocalDateTime gvpbEnd = now.plusDays(10);
+    @UnitTestCase(id = "UTC090", method = "saveEvaluation", type = Type.ABNORMAL,
+            precondition = "Student Lê Trung Đức has a defense slot (\"Đã xếp ca bảo vệ\") and the defense organization milestone is open. The new sheet score of Nguyễn Văn Hùng is 5.0 while the other examiner has 7.0 (average 6.0)",
+            input = "resubmit the review sheet during the defense",
+            exception = "The own score 5.0 is below 5.5, so it cannot be saved even though the average passes")
+    void UTC090_saveEvaluation_duringDefenseOwnScoreBelowPass_throwAppException() {
+        assignment.setDefenseStatus(DefenseStatus.SCHEDULED);
         stubMyEa();
-        stubWindow(gvpbStart, gvpbEnd);
-        String expected = "Chỉ được chấm / quyết định phản biện từ " + gvpbStart.format(DT) + " đến "
-                + gvpbEnd.format(DT);
+        given(deadlineCheckService.isToChucHoiDongBaoVeOpen(5L)).willReturn(true);
+        stubSavedSheet("5.0");
 
-        assertAppError(() -> service.decide(myEa.getPublicId(),
-                        ExaminerDecisionRequest.builder().decision(ExaminerDecision.REJECTED).build()),
-                ErrorCode.EXAMINER_GRADING_CLOSED, expected);
-        verify(examinerAssignmentRepository, never()).save(any());
+        assertAppError(() -> service.saveEvaluation(myEa.getPublicId(),
+                evalRequest("Sửa điểm", null, null, null, true)), ErrorCode.EXAMINER_SCORE_BELOW_PASS_IN_DEFENSE);
+
+        verify(evaluationSheetService, never()).updateExaminerResult(any(), any(), any());
+        verify(scoreSnapshotService, never()).recalculate(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC091", method = "saveEvaluation", type = Type.ABNORMAL,
+            precondition = "Student Lê Trung Đức has a defense slot (\"Đã xếp ca bảo vệ\") and the defense organization milestone is open. The new sheet score is 5.5 but the other examiner has an old score of 5.0 (average 5.3)",
+            input = "resubmit the review sheet during the defense",
+            exception = "The average review score would fall below the pass mark")
+    void UTC091_saveEvaluation_duringDefenseAverageBelowPass_throwAppException() {
+        assignment.setDefenseStatus(DefenseStatus.SCHEDULED);
+        stubMyEa();
+        given(deadlineCheckService.isToChucHoiDongBaoVeOpen(5L)).willReturn(true);
+        stubSavedSheet("5.5");
+        stubEvaluate(List.of(submittedSheet(me, "5.5"), submittedSheet(teacherA, "5.0")));
+
+        assertAppError(() -> service.saveEvaluation(myEa.getPublicId(),
+                evalRequest("Sửa điểm", null, null, null, true)), ErrorCode.EXAMINER_SCORE_BELOW_PASS_IN_DEFENSE);
+
+        verify(evaluationSheetService, never()).updateExaminerResult(any(), any(), any());
+        verify(scoreSnapshotService, never()).recalculate(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC092", method = "getMyExaminerAssignments", type = Type.BOUNDARY,
+            precondition = "The supervision score of student Lê Trung Đức is 8.5. The viewer only has a draft review sheet",
+            input = "semesterId = null",
+            returns = "The supervision score is not returned before the viewer submits; the supervisor's name is still shown")
+    void UTC092_getMyExaminerAssignments_notSubmitted_hideAdvisorScore() {
+        stubCurrentTeacher();
+        given(examinerAssignmentRepository.findAllByTeacherIdWithDetails(7L)).willReturn(List.of(myEa));
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdInWithTeacher(List.of(100L)))
+                .willReturn(List.of(myEa, otherEa));
+        given(evaluationSheetService.findSheetsByTopicIds(List.of(200L), EvaluationType.EXAMINER)).willReturn(List.of(
+                EvaluationSheet.builder().thesisTopic(topic).evaluator(me).status(EvaluationSheetStatus.DRAFT).build()));
+        given(evaluationSheetService.findThesisScores(List.of(200L))).willReturn(List.of(
+                ThesisScore.builder().thesisTopic(topic).advisorScore(new BigDecimal("8.5")).build()));
+        stubWindowOpen();
+
+        MyExaminerAssignmentResponse r = service.getMyExaminerAssignments(null).get(0);
+
+        assertThat(r.getAdvisorScore()).isNull();
+        assertThat(r.getSupervisorName()).isEqualTo("Đỗ Cường");
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC093", method = "getMyExaminerAssignmentsOfCouncil", type = Type.NORMAL,
+            precondition = "The viewer reviews student Lê Trung Đức in the council",
+            input = "councilPublicId = that council",
+            returns = "Only the viewer's review slots of that council are loaded; the list of all semesters is not queried")
+    void UTC093_getMyExaminerAssignmentsOfCouncil_returnSlotsOfCouncil() {
+        UUID councilId = UUID.randomUUID();
+        stubCurrentTeacher();
+        given(examinerAssignmentRepository.findAllByTeacherIdAndCouncilPublicIdWithDetails(7L, councilId))
+                .willReturn(List.of(myEa));
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdInWithTeacher(List.of(100L)))
+                .willReturn(List.of(myEa, otherEa));
+        given(evaluationSheetService.findSheetsByTopicIds(List.of(200L), EvaluationType.EXAMINER)).willReturn(List.of());
+        given(evaluationSheetService.findThesisScores(List.of(200L))).willReturn(List.of());
+        stubWindowOpen();
+
+        List<MyExaminerAssignmentResponse> result = service.getMyExaminerAssignmentsOfCouncil(councilId);
+
+        assertThat(result).extracting(MyExaminerAssignmentResponse::getExaminerAssignmentPublicId)
+                .containsExactly(myEa.getPublicId());
+        verify(examinerAssignmentRepository, never()).findAllByTeacherIdWithDetails(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC094", method = "getMyExaminerAssignmentsOfCouncil", type = Type.BOUNDARY,
+            precondition = "The viewer reviews no student in the council",
+            input = "councilPublicId = that council",
+            returns = "An empty list is returned without further queries")
+    void UTC094_getMyExaminerAssignmentsOfCouncil_noSlot_returnEmpty() {
+        UUID councilId = UUID.randomUUID();
+        stubCurrentTeacher();
+        given(examinerAssignmentRepository.findAllByTeacherIdAndCouncilPublicIdWithDetails(7L, councilId))
+                .willReturn(List.of());
+
+        assertThat(service.getMyExaminerAssignmentsOfCouncil(councilId)).isEmpty();
+
+        verify(evaluationSheetService, never()).findThesisScores(any());
     }
 
     // ===== uploadReviewFile =====
@@ -1846,5 +2035,725 @@ class ExaminerReviewServiceImplTest {
 
     private static boolean anyBoolean() {
         return org.mockito.ArgumentMatchers.anyBoolean();
+    }
+
+    // ===== scheduleExaminerReviewBatch (lịch phản biện chung) =====
+
+    // Sinh viên thứ 2 mà giảng viên đang đăng nhập cũng phản biện (vị trí PB 1), cùng Hội đồng
+    private ExaminerAssignment secondSlot() {
+        Account account = Account.builder().id(81L).firstName("Trần Thị").lastName("Mai").build();
+        Student student = Student.builder().studentCode("2251172490").account(account).build();
+        ThesisTopic secondTopic = ThesisTopic.builder().id(201L).name("Quản lý bán hàng").student(student)
+                .lecturer(supervisor).status(TopicStatus.IN_PROGRESS).build();
+        DefenseAssignment secondAssignment = DefenseAssignment.builder().id(101L).council(council)
+                .thesisTopic(secondTopic).defenseStatus(DefenseStatus.ASSIGNED_TO_COUNCIL).build();
+        return ExaminerAssignment.builder().id(302L).defenseAssignment(secondAssignment).councilMember(chairMember)
+                .examinerOrder(1).build();
+    }
+
+    private void stubMySlot(ExaminerAssignment ea) {
+        given(examinerAssignmentRepository.findByPublicIdWithDetails(ea.getPublicId())).willReturn(Optional.of(ea));
+    }
+
+    private void stubOverlaps(ExaminerAssignment ea, ExaminerAssignment... others) {
+        given(examinerAssignmentRepository.findOverlappingReviews(eq(ea.getId()), any(), any(), any(), eq(7L),
+                eq(ea.getDefenseAssignment().getId()))).willReturn(List.of(others));
+    }
+
+    private void setSchedule(ExaminerAssignment ea, LocalTime start, LocalTime end, String location) {
+        ea.setReviewDate(LocalDate.of(2099, 12, 5));
+        ea.setReviewStartTime(start);
+        ea.setReviewEndTime(end);
+        ea.setReviewLocation(location);
+    }
+
+    private ScheduleExaminerReviewBatchRequest batchRequest(ExaminerAssignment... slots) {
+        return ScheduleExaminerReviewBatchRequest.builder()
+                .examinerAssignmentPublicIds(java.util.Arrays.stream(slots).map(ExaminerAssignment::getPublicId).toList())
+                .reviewDate(LocalDate.of(2099, 12, 5))
+                .reviewStartTime(LocalTime.of(8, 0))
+                .reviewEndTime(LocalTime.of(9, 0))
+                .reviewLocation("Phòng 302")
+                .build();
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC082", method = "scheduleExaminerReviewBatch", type = Type.NORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of students Lê Trung Đức and Trần Thị Mai in council HD01. The review milestone runs from 01/12/2099 to 20/12/2099 and is open",
+            input = "schedule = 05/12/2099 08:00 - 09:00 in Phòng 302",
+            returns = "Both students get the same schedule and are notified; the other examiner's slot is not changed")
+    void UTC082_scheduleExaminerReviewBatch_twoStudents_saveBoth() {
+        ExaminerAssignment second = secondSlot();
+        stubMyEa();
+        stubMySlot(second);
+        stubScheduleDeadline();
+
+        int count = service.scheduleExaminerReviewBatch(council.getPublicId(), batchRequest(myEa, second));
+
+        assertThat(count).isEqualTo(2);
+        assertThat(List.of(myEa, second)).allSatisfy(ea -> {
+            assertThat(ea.getReviewStartTime()).isEqualTo(LocalTime.of(8, 0));
+            assertThat(ea.getReviewLocation()).isEqualTo("Phòng 302");
+        });
+        assertThat(otherEa.getReviewDate()).isNull();
+        verify(defenseLockService).lockExaminerSchedule(myEa.getPublicId());
+        verify(examinerAssignmentRepository, times(2)).save(any());
+        verify(notificationService, times(2)).pushNotification(any(), any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC083", method = "scheduleExaminerReviewBatch", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of students Lê Trung Đức and Trần Thị Mai in council HD01. The review milestone runs from 01/12/2099 to 20/12/2099 and is open. Both already share the slot 08:30 - 09:30, which overlaps the new time",
+            input = "schedule = 05/12/2099 08:00 - 09:00 in Phòng 302",
+            returns = "The whole group is moved because the old schedules being replaced are not counted as conflicts")
+    void UTC083_scheduleExaminerReviewBatch_moveWholeGroup_ignoreReplacedSchedules() {
+        ExaminerAssignment second = secondSlot();
+        setSchedule(myEa, LocalTime.of(8, 30), LocalTime.of(9, 30), "Phòng 302");
+        setSchedule(second, LocalTime.of(8, 30), LocalTime.of(9, 30), "Phòng 302");
+        stubMyEa();
+        stubMySlot(second);
+        stubScheduleDeadline();
+        stubOverlaps(myEa, second);
+        stubOverlaps(second, myEa);
+
+        service.scheduleExaminerReviewBatch(council.getPublicId(), batchRequest(myEa, second));
+
+        assertThat(myEa.getReviewStartTime()).isEqualTo(LocalTime.of(8, 0));
+        assertThat(second.getReviewStartTime()).isEqualTo(LocalTime.of(8, 0));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC084", method = "scheduleExaminerReviewBatch", type = Type.ABNORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of students Lê Trung Đức and Trần Thị Mai in council HD01. The review milestone runs from 01/12/2099 to 20/12/2099 and is open. Trần Thị Mai already has a review with the other examiner at an overlapping time",
+            input = "schedule = 05/12/2099 08:00 - 09:00 in Phòng 302",
+            returns = "Error naming student Trần Thị Mai; no schedule is saved for anyone")
+    void UTC084_scheduleExaminerReviewBatch_studentConflict_saveNothing() {
+        ExaminerAssignment second = secondSlot();
+        ExaminerAssignment coSlot = ExaminerAssignment.builder().id(303L).defenseAssignment(second.getDefenseAssignment())
+                .councilMember(memberA).examinerOrder(2).build();
+        // Trùng đúng giờ và phòng vẫn phải chặn vì cùng một sinh viên, khác giảng viên
+        setSchedule(coSlot, LocalTime.of(8, 0), LocalTime.of(9, 0), "Phòng 302");
+        stubMyEa();
+        stubMySlot(second);
+        stubScheduleDeadline();
+        stubOverlaps(myEa);
+        stubOverlaps(second, coSlot);
+
+        assertThatThrownBy(() -> service.scheduleExaminerReviewBatch(council.getPublicId(), batchRequest(myEa, second)))
+                .isInstanceOf(AppException.class)
+                .hasMessageStartingWith("Sinh viên Trần Thị Mai (2251172490): ")
+                .extracting("errorCode").isEqualTo(ErrorCode.EXAMINER_REVIEW_STUDENT_CONFLICT);
+
+        assertThat(myEa.getReviewDate()).isNull();
+        verify(examinerAssignmentRepository, never()).save(any());
+        verify(notificationService, never()).pushNotification(any(), any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC085", method = "scheduleExaminerReviewBatch", type = Type.ABNORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of students Lê Trung Đức and Trần Thị Mai in council HD01. The review milestone runs from 01/12/2099 to 20/12/2099 and is open. A student not selected keeps the slot 08:30 - 09:30",
+            input = "schedule = 05/12/2099 08:00 - 09:00 in Phòng 302",
+            returns = "Teacher conflict because the times only partly overlap; nothing is saved")
+    void UTC085_scheduleExaminerReviewBatch_partialOverlap_blocked() {
+        ExaminerAssignment unselected = secondSlot();
+        setSchedule(unselected, LocalTime.of(8, 30), LocalTime.of(9, 30), "Phòng 302");
+        stubMyEa();
+        stubScheduleDeadline();
+        stubOverlaps(myEa, unselected);
+
+        assertThatThrownBy(() -> service.scheduleExaminerReviewBatch(council.getPublicId(), batchRequest(myEa)))
+                .extracting("errorCode").isEqualTo(ErrorCode.EXAMINER_REVIEW_TEACHER_CONFLICT);
+
+        verify(examinerAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC086", method = "scheduleExaminerReviewBatch", type = Type.ABNORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of students Lê Trung Đức and Trần Thị Mai in council HD01. The review milestone runs from 01/12/2099 to 20/12/2099 and is open. The request names another council",
+            input = "schedule = 05/12/2099 08:00 - 09:00 in Phòng 302",
+            returns = "Error: the review slot does not belong to the council; nothing is saved")
+    void UTC086_scheduleExaminerReviewBatch_otherCouncil_blocked() {
+        stubMyEa();
+
+        assertThatThrownBy(() -> service.scheduleExaminerReviewBatch(java.util.UUID.randomUUID(), batchRequest(myEa)))
+                .extracting("errorCode").isEqualTo(ErrorCode.EXAMINER_REVIEW_NOT_IN_COUNCIL);
+
+        verify(examinerAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC087", method = "scheduleExaminerReviewBatch", type = Type.ABNORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of students Lê Trung Đức and Trần Thị Mai in council HD01. The review milestone runs from 01/12/2099 to 20/12/2099 and is open. Trần Thị Mai already has a defense slot",
+            input = "schedule = 05/12/2099 08:00 - 09:00 in Phòng 302",
+            returns = "Error: the review is locked for that student; nothing is saved")
+    void UTC087_scheduleExaminerReviewBatch_lockedStudent_saveNothing() {
+        ExaminerAssignment second = secondSlot();
+        second.getDefenseAssignment().setDefenseStatus(DefenseStatus.SCHEDULED);
+        stubMyEa();
+        stubMySlot(second);
+        stubScheduleDeadline();
+
+        assertThatThrownBy(() -> service.scheduleExaminerReviewBatch(council.getPublicId(), batchRequest(myEa, second)))
+                .hasMessageStartingWith("Sinh viên Trần Thị Mai")
+                .extracting("errorCode").isEqualTo(ErrorCode.EXAMINER_REVIEW_LOCKED);
+
+        verify(examinerAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC088", method = "scheduleExaminerReviewBatch", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of students Lê Trung Đức and Trần Thị Mai in council HD01. The review milestone runs from 01/12/2099 to 20/12/2099 and is open. Trần Thị Mai already has exactly this date, time and room (room typed in lower case)",
+            input = "schedule = 05/12/2099 08:00 - 09:00 in Phòng 302",
+            returns = "The schedule of 1 student is accepted because it joins the common slot")
+    void UTC088_scheduleExaminerReviewBatch_joinCommonSlot_allowed() {
+        ExaminerAssignment second = secondSlot();
+        setSchedule(second, LocalTime.of(8, 0), LocalTime.of(9, 0), " phòng 302 ");
+        stubMyEa();
+        stubScheduleDeadline();
+        stubOverlaps(myEa, second);
+
+        scheduleOne(myEa.getPublicId(),
+                scheduleRequest(LocalDate.of(2099, 12, 5), LocalTime.of(8, 0), LocalTime.of(9, 0), "Phòng 302", null));
+
+        verify(examinerAssignmentRepository).save(myEa);
+    }
+
+    // ===== getExaminerReviews =====
+
+    private void stubReviewViewer(DefenseCouncilMember viewer) {
+        given(assignmentRepository.findByPublicId(assignment.getPublicId())).willReturn(Optional.of(assignment));
+        stubCurrentTeacher();
+        given(memberRepository.findByCouncilIdAndTeacherId(1L, 7L)).willReturn(Optional.of(viewer));
+    }
+
+    // getExaminerReviews(UUID defenseAssignmentPublicId)
+    @Test
+    @UnitTestCase(id = "UTC095", method = "getExaminerReviews", type = Type.NORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is the chairperson of council HD01. Student Lê Trung Đức (2251172489, topic \"Hệ thống quản lý thư viện\") has two examiners: Nguyễn Văn Hùng (examiner 1) decided \"Đồng ý cho bảo vệ\", wrote the questions \"Câu hỏi 1\", \"Câu hỏi 2\", uploaded \"nhanxet.pdf\" and submitted his sheet; TS. Phạm An (examiner 2) only has a draft sheet",
+            input = "defenseAssignmentPublicId = student Lê Trung Đức in council HD01",
+            returns = "The student information and two reviews ordered by examiner order are returned: examiner 1 Nguyễn Văn Hùng with the decision, both questions, the file \"nhanxet.pdf\" and the submitted sheet details; examiner 2 TS. Phạm An with status draft and no sheet details")
+    void UTC095_getExaminerReviews_chairperson_returnReviewsInOrder() {
+        AcademicTitle doctor = AcademicTitle.builder().code("DOCTOR").name("Tiến sĩ").abbreviation("TS.").build();
+        teacherA.setAcademicTitle(doctor);
+        myEa.setReviewDecision(ExaminerDecision.APPROVED);
+        myEa.setQuestion1("Câu hỏi 1");
+        myEa.setQuestion2("Câu hỏi 2");
+        myEa.setReviewFileUrl("https://cdn.test/nhanxet.pdf");
+        myEa.setReviewFileName("nhanxet.pdf");
+        EvaluationSheet mySheet = submittedSheet(me, "8.0");
+        EvaluationSheet draft = EvaluationSheet.builder().thesisTopic(topic).evaluator(teacherA)
+                .status(EvaluationSheetStatus.DRAFT).build();
+        EvaluationSheetDetailResponse detail = EvaluationSheetDetailResponse.builder().build();
+        stubReviewViewer(chairMember);
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdWithTeacher(100L)).willReturn(List.of(otherEa, myEa));
+        given(evaluationSheetService.findSheet(200L, 7L, EvaluationType.EXAMINER)).willReturn(Optional.of(mySheet));
+        given(evaluationSheetService.findSheet(200L, 8L, EvaluationType.EXAMINER)).willReturn(Optional.of(draft));
+        given(evaluationSheetService.getSheetDetail(template, mySheet)).willReturn(detail);
+
+        ExaminerReviewViewResponse result = service.getExaminerReviews(assignment.getPublicId());
+
+        assertThat(result.getDefenseAssignmentPublicId()).isEqualTo(assignment.getPublicId());
+        assertThat(result.getStudentCode()).isEqualTo("2251172489");
+        assertThat(result.getStudentName()).isEqualTo("Lê Trung Đức");
+        assertThat(result.getTopicName()).isEqualTo("Hệ thống quản lý thư viện");
+        assertThat(result.getReviews()).hasSize(2);
+        ExaminerReviewViewResponse.ExaminerReviewItem first = result.getReviews().get(0);
+        assertThat(first.getExaminerOrder()).isEqualTo(1);
+        assertThat(first.getTeacherCode()).isEqualTo("GV007");
+        assertThat(first.getFullName()).isEqualTo("Nguyễn Văn Hùng");
+        assertThat(first.getAcademicTitle()).isNull();
+        assertThat(first.getDecision()).isEqualTo(ExaminerDecision.APPROVED);
+        assertThat(first.getQuestion1()).isEqualTo("Câu hỏi 1");
+        assertThat(first.getQuestion2()).isEqualTo("Câu hỏi 2");
+        assertThat(first.getReviewFileName()).isEqualTo("nhanxet.pdf");
+        assertThat(first.getSheetStatus()).isEqualTo(EvaluationSheetStatus.SUBMITTED);
+        assertThat(first.getSheet()).isSameAs(detail);
+        ExaminerReviewViewResponse.ExaminerReviewItem second = result.getReviews().get(1);
+        assertThat(second.getExaminerOrder()).isEqualTo(2);
+        assertThat(second.getFullName()).isEqualTo("Phạm An");
+        assertThat(second.getAcademicTitle()).isEqualTo("TS.");
+        assertThat(second.getDecision()).isEqualTo(ExaminerDecision.PENDING);
+        assertThat(second.getSheetStatus()).isEqualTo(EvaluationSheetStatus.DRAFT);
+        assertThat(second.getSheet()).isNull();
+        verify(evaluationSheetService, never()).getSheetDetail(template, draft);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC096", method = "getExaminerReviews", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is the secretary of council HD01. Student Lê Trung Đức has one examiner, lecturer GV030 whose account information is missing, and no review sheet has been created yet",
+            input = "defenseAssignmentPublicId = student Lê Trung Đức in council HD01",
+            returns = "One review is returned for lecturer GV030 with an empty name, decision \"Chưa quyết định\", no sheet status and no sheet details")
+    void UTC096_getExaminerReviews_secretaryNoSheetYet_returnEmptyReview() {
+        DefenseCouncilMember secretary = DefenseCouncilMember.builder().id(10L).council(council).teacher(me)
+                .role(CouncilMemberRole.SECRETARY).build();
+        Teacher noAccount = Teacher.builder().id(30L).teacherCode("GV030").build();
+        DefenseCouncilMember memberX = DefenseCouncilMember.builder().id(14L).council(council).teacher(noAccount)
+                .role(CouncilMemberRole.COUNCIL_MEMBER).build();
+        ExaminerAssignment eaX = ExaminerAssignment.builder().id(305L).defenseAssignment(assignment)
+                .councilMember(memberX).examinerOrder(1).build();
+        stubReviewViewer(secretary);
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdWithTeacher(100L)).willReturn(List.of(eaX));
+        given(evaluationSheetService.findSheet(200L, 30L, EvaluationType.EXAMINER)).willReturn(Optional.empty());
+
+        ExaminerReviewViewResponse result = service.getExaminerReviews(assignment.getPublicId());
+
+        assertThat(result.getReviews()).hasSize(1);
+        ExaminerReviewViewResponse.ExaminerReviewItem item = result.getReviews().get(0);
+        assertThat(item.getTeacherCode()).isEqualTo("GV030");
+        assertThat(item.getFullName()).isEmpty();
+        assertThat(item.getDecision()).isEqualTo(ExaminerDecision.PENDING);
+        assertThat(item.getSheetStatus()).isNull();
+        assertThat(item.getSheet()).isNull();
+        verify(evaluationSheetService, never()).getSheetDetail(any(), any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC097", method = "getExaminerReviews", type = Type.ABNORMAL,
+            precondition = "No student assignment matches the given identifier",
+            input = "defenseAssignmentPublicId = non-existent student assignment identifier",
+            exception = "Không tìm thấy phân công sinh viên trong Hội đồng")
+    void UTC097_getExaminerReviews_assignmentNotFound_throwAppException() {
+        UUID missing = UUID.randomUUID();
+        given(assignmentRepository.findByPublicId(missing)).willReturn(Optional.empty());
+
+        assertAppError(() -> service.getExaminerReviews(missing), ErrorCode.DEFENSE_ASSIGNMENT_NOT_FOUND);
+        verifyNoInteractions(examinerAssignmentRepository, evaluationSheetService);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC098", method = "getExaminerReviews", type = Type.ABNORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is only an ordinary member (Ủy viên) of council HD01",
+            input = "defenseAssignmentPublicId = student Lê Trung Đức in council HD01",
+            exception = "Chỉ Chủ tịch hoặc Thư ký của Hội đồng mới được thực hiện thao tác này")
+    void UTC098_getExaminerReviews_ordinaryMember_throwAppException() {
+        DefenseCouncilMember ordinary = DefenseCouncilMember.builder().id(10L).council(council).teacher(me)
+                .role(CouncilMemberRole.COUNCIL_MEMBER).build();
+        stubReviewViewer(ordinary);
+
+        assertAppError(() -> service.getExaminerReviews(assignment.getPublicId()), ErrorCode.COUNCIL_ROLE_FORBIDDEN);
+        verifyNoInteractions(examinerAssignmentRepository, evaluationSheetService);
+    }
+
+    // ===== batchAssignExaminers =====
+
+    private DefenseAssignment secondStudent() {
+        Account account2 = Account.builder().id(81L).firstName("Trần Minh").lastName("Châu").build();
+        Student student2 = Student.builder().studentCode("2251172490").className("64KTPM1").account(account2).build();
+        ThesisTopic topic2 = ThesisTopic.builder().id(201L).name("Ứng dụng đặt lịch khám bệnh").student(student2)
+                .lecturer(supervisor).currentStage(ThesisStage.STAGE_4_REPORT_APPROVED)
+                .status(TopicStatus.IN_PROGRESS).build();
+        return DefenseAssignment.builder().id(101L).council(council).thesisTopic(topic2)
+                .defenseStatus(DefenseStatus.ASSIGNED_TO_COUNCIL).build();
+    }
+
+    private BatchAssignExaminersRequest.Item batchItem(DefenseAssignment a, DefenseCouncilMember m1, DefenseCouncilMember m2) {
+        return BatchAssignExaminersRequest.Item.builder().defenseAssignmentPublicId(a.getPublicId())
+                .councilMemberPublicId1(m1.getPublicId()).councilMemberPublicId2(m2.getPublicId()).build();
+    }
+
+    private BatchAssignExaminersRequest batchAssign(BatchAssignExaminersRequest.Item... items) {
+        return BatchAssignExaminersRequest.builder().items(List.of(items)).build();
+    }
+
+    /** Chủ tịch đăng nhập, Hội đồng HD01 tồn tại. */
+    private void stubBatchBase() {
+        given(councilRepository.findByPublicId(council.getPublicId())).willReturn(Optional.of(council));
+        stubCurrentTeacher();
+        given(memberRepository.findByCouncilIdAndTeacherId(1L, 7L)).willReturn(Optional.of(chairMember));
+    }
+
+    private void stubStudent(DefenseAssignment a, List<ExaminerAssignment> existing) {
+        given(assignmentRepository.findByPublicId(a.getPublicId())).willReturn(Optional.of(a));
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdWithTeacher(a.getId())).willReturn(existing);
+    }
+
+    // batchAssignExaminers(UUID councilPublicId, BatchAssignExaminersRequest req)
+    @Test
+    @UnitTestCase(id = "UTC099", method = "batchAssignExaminers", type = Type.NORMAL,
+            precondition = "Council HD01 is published and Giảng viên Nguyễn Văn Hùng is its chairperson. Students Lê Trung Đức (2251172489) and Trần Minh Châu (2251172490) are waiting for examiners and have none yet. Phạm An and Vũ Bình are members of the council",
+            input = "councilPublicId = council HD01\n" +
+                    "req = {items: [{student Lê Trung Đức, Phạm An, Vũ Bình}, {student Trần Minh Châu, Phạm An, Vũ Bình}]}",
+            returns = "2 (both students changed). Four review slots are created: Phạm An is examiner 1 and Vũ Bình examiner 2 for each student; both lecturers receive the role Giáo viên phản biện",
+            log = "Phạm An and Vũ Bình each receive one message: \"Bạn được phân công phản biện 2 đồ án - Hội đồng HD01: Lê Trung Đức (2251172489), Trần Minh Châu (2251172490).\"; each student: \"Đồ án của bạn đã được phân công Giảng viên phản biện: Phạm An, Vũ Bình (Hội đồng HD01).\"")
+    void UTC099_batchAssignExaminers_twoNewStudents_saveAllAndNotifyOnce() {
+        DefenseAssignment second = secondStudent();
+        stubBatchBase();
+        stubStudent(assignment, List.of());
+        stubStudent(second, List.of());
+        stubMembers(memberA, memberB);
+
+        int changed = service.batchAssignExaminers(council.getPublicId(),
+                batchAssign(batchItem(assignment, memberA, memberB), batchItem(second, memberA, memberB)));
+
+        assertThat(changed).isEqualTo(2);
+        verify(defenseLockService).lockCouncilWithAssignments(council.getPublicId());
+        ArgumentCaptor<ExaminerAssignment> captor = ArgumentCaptor.forClass(ExaminerAssignment.class);
+        verify(examinerAssignmentRepository, times(4)).save(captor.capture());
+        assertThat(captor.getAllValues())
+                .extracting(ea -> ea.getDefenseAssignment().getId() + "-" + ea.getCouncilMember().getId() + "-" + ea.getExaminerOrder())
+                .containsExactly("100-11-1", "100-12-2", "101-11-1", "101-12-2");
+        verify(accountRoleService, times(2)).grantRole(71L, Role.EXAMINER);
+        verify(accountRoleService, times(2)).grantRole(72L, Role.EXAMINER);
+        String examinerMsg = "Bạn được phân công phản biện 2 đồ án - Hội đồng HD01: Lê Trung Đức (2251172489), Trần Minh Châu (2251172490).";
+        verify(notificationService).pushNotification(eq(examinerMsg), eq(accountA));
+        verify(notificationService).pushNotification(eq(examinerMsg), eq(accountB));
+        String studentMsg = "Đồ án của bạn đã được phân công Giảng viên phản biện: Phạm An, Vũ Bình (Hội đồng HD01).";
+        verify(notificationService).pushNotification(eq(studentMsg), eq(studentAccount));
+        verify(notificationService).pushNotification(eq(studentMsg), eq(second.getThesisTopic().getStudent().getAccount()));
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC100", method = "batchAssignExaminers", type = Type.BOUNDARY,
+            precondition = "Council HD01 is published and the viewer is its chairperson. Student Lê Trung Đức already has Phạm An (examiner 1) and Vũ Bình (examiner 2); student Trần Minh Châu (2251172490) has no examiner yet",
+            input = "councilPublicId = council HD01\n" +
+                    "req = {items: [{student Lê Trung Đức, Phạm An, Vũ Bình}, {student Trần Minh Châu, Phạm An, Vũ Bình}]}",
+            returns = "1: student Lê Trung Đức is unchanged and skipped; only Trần Minh Châu receives two new review slots",
+            log = "Phạm An and Vũ Bình: \"Bạn được phân công phản biện 1 đồ án - Hội đồng HD01: Trần Minh Châu (2251172490).\"; student Trần Minh Châu: \"Đồ án của bạn đã được phân công Giảng viên phản biện: Phạm An, Vũ Bình (Hội đồng HD01).\"")
+    void UTC100_batchAssignExaminers_oneStudentUnchanged_skipIt() {
+        DefenseAssignment second = secondStudent();
+        stubBatchBase();
+        stubStudent(assignment, List.of(replaceableSlot(teacherA, memberA, 1), replaceableSlot(teacherB, memberB, 2)));
+        stubStudent(second, List.of());
+        stubMembers(memberA, memberB);
+
+        int changed = service.batchAssignExaminers(council.getPublicId(),
+                batchAssign(batchItem(assignment, memberA, memberB), batchItem(second, memberA, memberB)));
+
+        assertThat(changed).isEqualTo(1);
+        verify(examinerAssignmentRepository, times(2)).save(any(ExaminerAssignment.class));
+        String examinerMsg = "Bạn được phân công phản biện 1 đồ án - Hội đồng HD01: Trần Minh Châu (2251172490).";
+        verify(notificationService).pushNotification(eq(examinerMsg), eq(accountA));
+        verify(notificationService).pushNotification(eq(examinerMsg), eq(accountB));
+        verify(notificationService).pushNotification(eq(
+                "Đồ án của bạn đã được phân công Giảng viên phản biện: Phạm An, Vũ Bình (Hội đồng HD01)."),
+                eq(second.getThesisTopic().getStudent().getAccount()));
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC101", method = "batchAssignExaminers", type = Type.BOUNDARY,
+            precondition = "Council HD01 is published and the viewer is its chairperson. Student Lê Trung Đức has no examiner yet. Lecturer GV030 is a member of the council but his account information is missing",
+            input = "councilPublicId = council HD01\n" +
+                    "req = {items: [{student Lê Trung Đức, Phạm An, lecturer GV030}]}",
+            returns = "1: two review slots are created; only Phạm An receives the role Giáo viên phản biện and a notification because GV030 has no account",
+            log = "Phạm An: \"Bạn được phân công phản biện 1 đồ án - Hội đồng HD01: Lê Trung Đức (2251172489).\"; student: \"Đồ án của bạn đã được phân công Giảng viên phản biện: Phạm An,  (Hội đồng HD01).\"")
+    void UTC101_batchAssignExaminers_examinerWithoutAccount_skipRoleAndNotice() {
+        Teacher noAccount = Teacher.builder().id(30L).teacherCode("GV030").build();
+        DefenseCouncilMember memberX = DefenseCouncilMember.builder().id(14L).council(council).teacher(noAccount)
+                .role(CouncilMemberRole.COUNCIL_MEMBER).build();
+        stubBatchBase();
+        stubStudent(assignment, List.of());
+        stubMembers(memberA, memberX);
+
+        int changed = service.batchAssignExaminers(council.getPublicId(), batchAssign(batchItem(assignment, memberA, memberX)));
+
+        assertThat(changed).isEqualTo(1);
+        verify(examinerAssignmentRepository, times(2)).save(any(ExaminerAssignment.class));
+        verify(accountRoleService).grantRole(71L, Role.EXAMINER);
+        verifyNoMoreInteractions(accountRoleService);
+        verify(notificationService).pushNotification(eq(
+                "Bạn được phân công phản biện 1 đồ án - Hội đồng HD01: Lê Trung Đức (2251172489)."), eq(accountA));
+        verify(notificationService).pushNotification(eq(
+                "Đồ án của bạn đã được phân công Giảng viên phản biện: Phạm An,  (Hội đồng HD01)."), eq(studentAccount));
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC102", method = "batchAssignExaminers", type = Type.ABNORMAL,
+            precondition = "No council matches the given identifier",
+            input = "councilPublicId = non-existent council identifier\n" +
+                    "req = {items: [{student Lê Trung Đức, Phạm An, Vũ Bình}]}",
+            exception = "Không tìm thấy Hội đồng bảo vệ")
+    void UTC102_batchAssignExaminers_councilNotFound_throwAppException() {
+        UUID missing = UUID.randomUUID();
+        BatchAssignExaminersRequest req = batchAssign(batchItem(assignment, memberA, memberB));
+        given(councilRepository.findByPublicId(missing)).willReturn(Optional.empty());
+
+        assertAppError(() -> service.batchAssignExaminers(missing, req), ErrorCode.COUNCIL_NOT_FOUND);
+        verify(examinerAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC103", method = "batchAssignExaminers", type = Type.ABNORMAL,
+            precondition = "Council HD01 has not been published yet (\"Nháp\") and the viewer is its chairperson",
+            input = "councilPublicId = council HD01\n" +
+                    "req = {items: [{student Lê Trung Đức, Phạm An, Vũ Bình}]}",
+            exception = "Hội đồng chưa được công bố")
+    void UTC103_batchAssignExaminers_councilNotPublished_throwAppException() {
+        council.setStatus(CouncilStatus.DRAFT);
+        BatchAssignExaminersRequest req = batchAssign(batchItem(assignment, memberA, memberB));
+        stubBatchBase();
+
+        assertAppError(() -> service.batchAssignExaminers(council.getPublicId(), req), ErrorCode.COUNCIL_NOT_PUBLISHED);
+        verify(assignmentRepository, never()).findByPublicId(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC104", method = "batchAssignExaminers", type = Type.ABNORMAL,
+            precondition = "Council HD01 is published and the viewer is its chairperson",
+            input = "councilPublicId = council HD01\n" +
+                    "req = {items: [{student Lê Trung Đức, Phạm An, Vũ Bình}, {student Lê Trung Đức, Phạm An, Vũ Bình}]}",
+            exception = "Một sinh viên xuất hiện nhiều lần trong danh sách phân công phản biện")
+    void UTC104_batchAssignExaminers_duplicateStudent_throwAppException() {
+        BatchAssignExaminersRequest req = batchAssign(batchItem(assignment, memberA, memberB),
+                batchItem(assignment, memberA, memberB));
+        stubBatchBase();
+
+        assertAppError(() -> service.batchAssignExaminers(council.getPublicId(), req),
+                ErrorCode.EXAMINER_BATCH_DUPLICATE_STUDENT);
+        verify(assignmentRepository, never()).findByPublicId(any());
+        verify(examinerAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC105", method = "batchAssignExaminers", type = Type.ABNORMAL,
+            precondition = "Council HD01 is published and the viewer is its chairperson. No student assignment matches the identifier in the list",
+            input = "councilPublicId = council HD01\n" +
+                    "req = {items: [{non-existent student assignment, Phạm An, Vũ Bình}]}",
+            exception = "Không tìm thấy phân công sinh viên trong Hội đồng")
+    void UTC105_batchAssignExaminers_assignmentNotFound_throwAppException() {
+        DefenseAssignment ghost = DefenseAssignment.builder().id(999L).build();
+        BatchAssignExaminersRequest req = batchAssign(batchItem(ghost, memberA, memberB));
+        stubBatchBase();
+        given(assignmentRepository.findByPublicId(ghost.getPublicId())).willReturn(Optional.empty());
+
+        assertAppError(() -> service.batchAssignExaminers(council.getPublicId(), req),
+                ErrorCode.DEFENSE_ASSIGNMENT_NOT_FOUND);
+        verify(examinerAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC106", method = "batchAssignExaminers", type = Type.ABNORMAL,
+            precondition = "Council HD01 is published and the viewer is its chairperson. Student Trần Minh Châu belongs to another council HD02",
+            input = "councilPublicId = council HD01\n" +
+                    "req = {items: [{student Trần Minh Châu of council HD02, Phạm An, Vũ Bình}]}",
+            exception = "Không tìm thấy phân công sinh viên trong Hội đồng")
+    void UTC106_batchAssignExaminers_studentOfOtherCouncil_throwAppException() {
+        DefenseCouncil otherCouncil = DefenseCouncil.builder().id(2L).code("HD02").status(CouncilStatus.PUBLISHED)
+                .semester(semester).build();
+        DefenseAssignment second = secondStudent();
+        second.setCouncil(otherCouncil);
+        BatchAssignExaminersRequest req = batchAssign(batchItem(second, memberA, memberB));
+        stubBatchBase();
+        given(assignmentRepository.findByPublicId(second.getPublicId())).willReturn(Optional.of(second));
+
+        assertAppError(() -> service.batchAssignExaminers(council.getPublicId(), req),
+                ErrorCode.DEFENSE_ASSIGNMENT_NOT_FOUND);
+        verify(examinerAssignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC107", method = "batchAssignExaminers", type = Type.ABNORMAL,
+            precondition = "Council HD01 is published and the viewer is its chairperson. Student Lê Trung Đức (2251172489) is waiting for examiners",
+            input = "councilPublicId = council HD01\n" +
+                    "req = {items: [{student Lê Trung Đức, Phạm An, Phạm An}]}",
+            exception = "Sinh viên Lê Trung Đức (2251172489): Hai Giảng viên phản biện phải là hai người khác nhau")
+    void UTC107_batchAssignExaminers_sameExaminerTwice_throwWithStudentName() {
+        BatchAssignExaminersRequest req = batchAssign(batchItem(assignment, memberA, memberA));
+        stubBatchBase();
+        given(assignmentRepository.findByPublicId(assignment.getPublicId())).willReturn(Optional.of(assignment));
+        stubMembers(memberA);
+
+        assertAppError(() -> service.batchAssignExaminers(council.getPublicId(), req), ErrorCode.EXAMINER_DUPLICATE,
+                "Sinh viên Lê Trung Đức (2251172489): Hai Giảng viên phản biện phải là hai người khác nhau");
+        verify(examinerAssignmentRepository, never()).save(any());
+        verifyNoInteractions(notificationService);
+    }
+
+    // ===== exportMyEvaluation =====
+
+    // exportMyEvaluation(UUID examinerAssignmentPublicId)
+    @Test
+    @UnitTestCase(id = "UTC108", method = "exportMyEvaluation", type = Type.NORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức, wrote the questions \"Câu hỏi 1\", \"Câu hỏi 2\" and has a review sheet",
+            input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức",
+            returns = "The rubric summary file \"PhieuChamPhanBien.docx\" is generated from the semester examiner template, his sheet and both questions")
+    void UTC108_exportMyEvaluation_withSheet_renderFile() {
+        myEa.setQuestion1("Câu hỏi 1");
+        myEa.setQuestion2("Câu hỏi 2");
+        EvaluationSheet sheet = submittedSheet(me, "8.0");
+        RubricSheetFile file = new RubricSheetFile("PhieuChamPhanBien.docx", new byte[]{1, 2});
+        stubMyEa();
+        given(evaluationSheetService.findSheet(200L, 7L, EvaluationType.EXAMINER)).willReturn(Optional.of(sheet));
+        given(rubricSheetFileService.render(template, sheet, me, topic, "Câu hỏi 1", "Câu hỏi 2")).willReturn(file);
+
+        RubricSheetFile result = service.exportMyEvaluation(myEa.getPublicId());
+
+        assertThat(result).isSameAs(file);
+        verify(rubricSheetFileService).render(eq(template), eq(sheet), eq(me), eq(topic), eq("Câu hỏi 1"), eq("Câu hỏi 2"));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC109", method = "exportMyEvaluation", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức but has not created a review sheet or written any question",
+            input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức",
+            returns = "A blank rubric summary file \"PhieuChamPhanBien.docx\" is generated without a sheet and without questions")
+    void UTC109_exportMyEvaluation_noSheet_renderBlankFile() {
+        RubricSheetFile file = new RubricSheetFile("PhieuChamPhanBien.docx", new byte[]{1});
+        stubMyEa();
+        given(evaluationSheetService.findSheet(200L, 7L, EvaluationType.EXAMINER)).willReturn(Optional.empty());
+        given(rubricSheetFileService.render(template, null, me, topic, null, null)).willReturn(file);
+
+        RubricSheetFile result = service.exportMyEvaluation(myEa.getPublicId());
+
+        assertThat(result).isSameAs(file);
+        verify(rubricSheetFileService).render(eq(template), isNull(), eq(me), eq(topic), isNull(), isNull());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC110", method = "exportMyEvaluation", type = Type.ABNORMAL,
+            precondition = "The review slot belongs to Giảng viên Phạm An, not to the logged-in Giảng viên Nguyễn Văn Hùng",
+            input = "examinerAssignmentPublicId = review slot of Phạm An for student Lê Trung Đức",
+            exception = "Bạn không phải là Giảng viên phản biện được phân công cho sinh viên này")
+    void UTC110_exportMyEvaluation_notMySlot_throwAppException() {
+        given(examinerAssignmentRepository.findByPublicIdWithDetails(otherEa.getPublicId())).willReturn(Optional.of(otherEa));
+        stubCurrentTeacher();
+
+        assertAppError(() -> service.exportMyEvaluation(otherEa.getPublicId()), ErrorCode.NOT_ASSIGNED_EXAMINER);
+        verifyNoInteractions(rubricSheetFileService);
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC111", method = "exportMyEvaluation", type = Type.ABNORMAL,
+            precondition = "No review slot matches the given identifier",
+            input = "examinerAssignmentPublicId = non-existent review slot identifier",
+            exception = "Không tìm thấy phân công phản biện")
+    void UTC111_exportMyEvaluation_slotNotFound_throwAppException() {
+        UUID missing = UUID.randomUUID();
+        given(examinerAssignmentRepository.findByPublicIdWithDetails(missing)).willReturn(Optional.empty());
+
+        assertAppError(() -> service.exportMyEvaluation(missing), ErrorCode.EXAMINER_ASSIGNMENT_NOT_FOUND);
+        verifyNoInteractions(rubricSheetFileService);
+    }
+
+    // ===== uploadReviewFile trong giao dịch đang mở =====
+
+    private void uploadInTransaction(int completionStatus) {
+        myEa.setReviewFilePublicId("gpms/examiner-review/old");
+        MockMultipartFile file = pdf("moi.pdf");
+        stubMyEa();
+        stubWindowOpen();
+        given(cloudinaryFunction.uploadFile(file, FOLDER))
+                .willReturn(new CloudinaryUploadResult("https://cdn.test/moi.pdf", FOLDER + "/new", 3L));
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.uploadReviewFile(myEa.getPublicId(), file);
+            verify(cloudinaryFunction, never()).deleteFile(any());
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(sync -> sync.afterCompletion(completionStatus));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC112", method = "uploadReviewFile", type = Type.NORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng has already uploaded an old review file. The marking period is open and the upload runs inside a transaction that is then committed",
+            input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
+                    "file = PDF file \"moi.pdf\" (3 bytes)",
+            returns = "The new file is saved; the old file is deleted from the storage only after the transaction is committed")
+    void UTC112_uploadReviewFile_transactionCommitted_deleteOldFileAfterCommit() {
+        uploadInTransaction(TransactionSynchronization.STATUS_COMMITTED);
+
+        assertThat(myEa.getReviewFilePublicId()).isEqualTo(FOLDER + "/new");
+        verify(cloudinaryFunction).deleteFile(eq("gpms/examiner-review/old"));
+        verify(cloudinaryFunction, never()).deleteFile(eq(FOLDER + "/new"));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC113", method = "uploadReviewFile", type = Type.ABNORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng has already uploaded an old review file. The marking period is open but the transaction of the upload is rolled back",
+            input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
+                    "file = PDF file \"moi.pdf\" (3 bytes)",
+            returns = "The newly uploaded file is deleted from the storage and the old file is kept")
+    void UTC113_uploadReviewFile_transactionRolledBack_deleteNewFile() {
+        uploadInTransaction(TransactionSynchronization.STATUS_ROLLED_BACK);
+
+        verify(cloudinaryFunction).deleteFile(eq(FOLDER + "/new"));
+        verify(cloudinaryFunction, never()).deleteFile(eq("gpms/examiner-review/old"));
+    }
+
+    // ===== Các nhánh còn thiếu =====
+
+    @Test
+    @UnitTestCase(id = "UTC114", method = "saveEvaluation", type = Type.ABNORMAL,
+            precondition = "Student Lê Trung Đức has a defense slot (\"Đã xếp ca bảo vệ\") and the defense organization milestone is open. Giảng viên Nguyễn Văn Hùng decided \"Đồng ý cho bảo vệ\"",
+            input = "examinerAssignmentPublicId = review slot of Nguyễn Văn Hùng for student Lê Trung Đức\n" +
+                    "req = {criteriaScores: [], generalComment: \"   \", question1: null, question2: null, decision: APPROVED, submit: true}",
+            exception = "Vui lòng nhập nhận xét trước khi nộp phiếu")
+    void UTC114_saveEvaluation_duringDefenseWithoutComment_throwAppException() {
+        assignment.setDefenseStatus(DefenseStatus.SCHEDULED);
+        myEa.setReviewDecision(ExaminerDecision.APPROVED);
+        ExaminerEvaluationRequest req = evalRequest("   ", null, null, ExaminerDecision.APPROVED, true);
+        stubMyEa();
+        given(deadlineCheckService.isToChucHoiDongBaoVeOpen(5L)).willReturn(true);
+
+        assertAppError(() -> service.saveEvaluation(myEa.getPublicId(), req),
+                ErrorCode.EVALUATION_GENERAL_COMMENT_REQUIRED);
+        verify(evaluationSheetService, never()).saveSheet(any(), any(), any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC115", method = "getMyExaminerAssignments", type = Type.NORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức in council HD01 (Học kỳ 1 năm học 2026-2027) and also an examiner in council HD09 of Học kỳ 2 năm học 2025-2026. The review marking period is open",
+            input = "semesterId = Học kỳ 1 năm học 2026-2027",
+            returns = "Only the review slot of student Lê Trung Đức in the selected semester is listed")
+    void UTC115_getMyExaminerAssignments_withSemesterFilter_listOnlyThatSemester() {
+        Semester otherSemester = Semester.builder().id(9L).name("Học kỳ 2 năm học 2025-2026").build();
+        DefenseCouncil otherCouncil = DefenseCouncil.builder().id(9L).code("HD09").semester(otherSemester).build();
+        DefenseAssignment otherAssignment = DefenseAssignment.builder().id(109L).council(otherCouncil)
+                .thesisTopic(topic).build();
+        ExaminerAssignment oldSlot = ExaminerAssignment.builder().id(309L).defenseAssignment(otherAssignment)
+                .councilMember(chairMember).examinerOrder(1).build();
+        stubCurrentTeacher();
+        given(semesterService.resolveSemesterEntity("sem-1")).willReturn(semester);
+        given(examinerAssignmentRepository.findAllByTeacherIdWithDetails(7L)).willReturn(List.of(oldSlot, myEa));
+        given(examinerAssignmentRepository.findAllByDefenseAssignmentIdInWithTeacher(List.of(100L)))
+                .willReturn(List.of(myEa));
+        given(evaluationSheetService.findSheetsByTopicIds(List.of(200L), EvaluationType.EXAMINER)).willReturn(List.of());
+        given(evaluationSheetService.findThesisScores(List.of(200L))).willReturn(List.of());
+        stubWindowOpen();
+
+        List<MyExaminerAssignmentResponse> result = service.getMyExaminerAssignments("sem-1");
+
+        assertThat(result).extracting(MyExaminerAssignmentResponse::getExaminerAssignmentPublicId)
+                .containsExactly(myEa.getPublicId());
+        assertThat(result.get(0).getCoExaminer()).isNull();
+        verify(semesterService).resolveSemesterEntity(eq("sem-1"));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC116", method = "scheduleExaminerReviewBatch", type = Type.BOUNDARY,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone starts on 01/12/2099 and has no end date yet",
+            input = "councilPublicId = council HD01\n" +
+                    "req = {examinerAssignmentPublicIds: [review slot of Nguyễn Văn Hùng for student Lê Trung Đức], reviewDate: 15/01/2100, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
+            returns = "1: a future date after the milestone start is accepted because the milestone has no end date; the schedule is saved")
+    void UTC116_scheduleExaminerReviewBatch_milestoneWithoutEnd_acceptLateDate() {
+        stubMyEa();
+        stubWindow(LocalDateTime.of(2099, 12, 1, 0, 0), null);
+
+        scheduleOne(myEa.getPublicId(),
+                scheduleRequest(LocalDate.of(2100, 1, 15), LocalTime.of(8, 0), LocalTime.of(9, 0), "Phòng 302", null));
+
+        verify(examinerAssignmentRepository).save(myEa);
+        assertThat(myEa.getReviewDate()).isEqualTo(LocalDate.of(2100, 1, 15));
+    }
+
+    @Test
+    @UnitTestCase(id = "UTC117", method = "scheduleExaminerReviewBatch", type = Type.ABNORMAL,
+            precondition = "Giảng viên Nguyễn Văn Hùng is examiner 1 of student Lê Trung Đức. The review milestone starts on 01/12/2099 and has no end date yet",
+            input = "councilPublicId = council HD01\n" +
+                    "req = {examinerAssignmentPublicIds: [review slot of Nguyễn Văn Hùng for student Lê Trung Đức], reviewDate: 30/11/2099, reviewStartTime: 08:00, reviewEndTime: 09:00, reviewLocation: \"Phòng 302\", reviewNote: null}",
+            exception = "Ngày phản biện phải nằm trong khoảng 01/12/2099 - chưa đặt hạn cuối")
+    void UTC117_scheduleExaminerReviewBatch_beforeStartWithoutEnd_throwAppException() {
+        ScheduleExaminerReviewRequest req = scheduleRequest(LocalDate.of(2099, 11, 30), LocalTime.of(8, 0),
+                LocalTime.of(9, 0), "Phòng 302", null);
+        stubMyEa();
+        stubWindow(LocalDateTime.of(2099, 12, 1, 0, 0), null);
+
+        assertAppError(() -> scheduleOne(myEa.getPublicId(), req), ErrorCode.EXAMINER_REVIEW_DATE_OUT_OF_RANGE,
+                "Ngày phản biện phải nằm trong khoảng 01/12/2099 - chưa đặt hạn cuối");
+        verify(examinerAssignmentRepository, never()).save(any());
     }
 }

@@ -11,7 +11,6 @@ import {
 } from 'lucide-react'
 import { useLogout, useMyInfo } from '@/features/auth'
 import { NotificationBell } from '@/features/notification'
-import { useLecturerCurrentSemester } from '@/features/lecturer/supervisor_registration'
 import { getNavBreadcrumbs } from '@/shared/utils'
 import { lecturerNavItems } from './lecturerNav.config'
 
@@ -22,13 +21,12 @@ interface LecturerHeaderProps {
 
 function getHeaderBreadcrumbTitle(pathname: string): string {
   if (pathname === '/lecturer' || pathname === '/lecturer/') return 'Tổng quan'
-  if (pathname.includes('/supervisor-requests')) return 'Giao đề tài › Đăng ký GVHD'
-  if (pathname.includes('/topic-proposals')) return 'Giao đề tài › Duyệt tên đề tài'
-  if (pathname.includes('/outline-review')) return 'Giao đề tài › Duyệt đề cương'
-  if (pathname.includes('/report-check')) return 'Làm đồ án › Kiểm tra báo cáo'
-  if (pathname.includes('/guiding-evaluation')) return 'Làm đồ án › Đánh giá hướng dẫn'
+  if (pathname.includes('/supervisor-requests')) return 'Hướng dẫn › Duyệt đơn đăng ký HD'
+  if (pathname.includes('/topic-proposals')) return 'Hướng dẫn › Duyệt tên đề tài'
+  if (pathname.includes('/review/outline-review')) return 'Review › Duyệt đề cương'
+  if (pathname.includes('/report-check')) return 'Hướng dẫn › Kiểm tra báo cáo'
+  if (pathname.includes('/guiding-evaluation')) return 'Hướng dẫn › Đánh giá hướng dẫn'
   if (pathname.includes('/defense/councils')) return 'Bảo vệ đồ án › Hội đồng chấm bảo vệ'
-  if (pathname.includes('/defense/reviews')) return 'Bảo vệ đồ án › Đánh giá phản biện'
   if (pathname.includes('/defense')) return 'Bảo vệ đồ án'
   if (pathname.includes('/templates')) return 'Tài liệu mẫu'
   if (pathname.includes('/profile')) return 'Thông tin cá nhân'
@@ -44,8 +42,6 @@ export const LecturerHeader: React.FC<LecturerHeaderProps> = ({
   const location = useLocation()
   const { data: user } = useMyInfo()
   const logout = useLogout()
-
-  const { data: currentSemester } = useLecturerCurrentSemester()
 
   const [profileOpen, setProfileOpen] = useState(false)
   const profileRef = useRef<HTMLDivElement>(null)
@@ -66,7 +62,7 @@ export const LecturerHeader: React.FC<LecturerHeaderProps> = ({
 
 
   const displayName = user?.name || 'Giảng viên'
-  const displayTitle = 'Giảng viên hướng dẫn'
+  const displayTitle = 'Giảng viên'
   const initials = displayName
     .replace(/^(PGS\.TS\.|TS\.|ThS\.|GS\.TS\.)\s*/, '')
     .trim()
@@ -127,16 +123,10 @@ export const LecturerHeader: React.FC<LecturerHeaderProps> = ({
       </div>
 
       {/* ========================================================
-          2. BÊN PHẢI: NĂM HỌC, HỌC KỲ, THÔNG BÁO & USER PROFILE
+          2. BÊN PHẢI: THÔNG BÁO & USER PROFILE
+          (không hiện học kỳ ở header: từng màn có bộ lọc Năm học / Học kỳ riêng)
           ======================================================== */}
       <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-        {/* Học kỳ hiện tại (lấy từ server) */}
-        {currentSemester && (
-          <div className="hidden sm:flex items-center h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg text-[12.5px] font-semibold text-slate-700">
-            {currentSemester.name}
-          </div>
-        )}
-
         {/* Chuông thông báo */}
         <NotificationBell fallbackCount={3} />
 

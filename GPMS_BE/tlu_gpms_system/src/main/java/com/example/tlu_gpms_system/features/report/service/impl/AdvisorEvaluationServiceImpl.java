@@ -130,7 +130,7 @@ public class AdvisorEvaluationServiceImpl implements AdvisorEvaluationService {
 
         SemesterDeadline deadline = deadlineCheckService.getNopBaoCaoVaPhieuTheoDoiDeadline(topic.getSemester().getId())
                 .orElse(null);
-        if (deadline == null || deadline.getStartDate() == null || deadline.getEndDate() == null) {
+        if (deadline == null || deadline.getStartDate() == null) {
             throw new AppException(ErrorCode.REPORT_DEADLINE_NOT_FOUND);
         }
         // Trong mốc nộp báo cáo, hoặc trong buổi bảo vệ (mốc tổ chức Hội đồng, bảo vệ chưa hoàn tất) để sửa khi điểm bị lệch
@@ -172,7 +172,7 @@ public class AdvisorEvaluationServiceImpl implements AdvisorEvaluationService {
                 .advisorScore(score != null ? score.getAdvisorScore() : null)
                 .gradingStartAt(deadline != null ? deadline.getStartDate() : null)
                 .gradingEndAt(deadline != null ? deadline.getEndDate() : null)
-                .gradingOpen((deadline != null && deadline.getStartDate() != null && deadline.getEndDate() != null
+                .gradingOpen((deadline != null
                         && isWindowOpen(deadline, LocalDateTime.now())) || isDefenseWindowOpen(topic))
                 .editable(isGradable(topic));
     }
@@ -186,8 +186,7 @@ public class AdvisorEvaluationServiceImpl implements AdvisorEvaluationService {
 
     // Cùng quy tắc với nộp Phiếu theo dõi tiến độ: startDate <= now <= endDate, mốc chưa COMPLETED
     private boolean isWindowOpen(SemesterDeadline deadline, LocalDateTime now) {
-        return !now.isBefore(deadline.getStartDate())
-                && !now.isAfter(deadline.getEndDate())
+        return deadline.isOpenAt(now)
                 && deadline.getStatus() != DeadlineStatus.COMPLETED;
     }
 

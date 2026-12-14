@@ -1,5 +1,6 @@
 package com.example.tlu_gpms_system.features.deadline.service.impl;
 
+import java.time.format.DateTimeFormatter;
 import com.example.tlu_gpms_system.configuration.exception.AppException;
 import com.example.tlu_gpms_system.configuration.exception.ErrorCode;
 import com.example.tlu_gpms_system.features.deadline.dto.request.DeadlineBatchUpdateRequest;
@@ -26,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 /**
@@ -39,6 +41,8 @@ import java.util.*;
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class SemesterDeadlineServiceImpl implements SemesterDeadlineService {
+
+    private static final DateTimeFormatter SEQUENCE_TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
 
     SemesterDeadlineRepository semesterDeadlineRepository;
     DeadlineTemplateRepository deadlineTemplateRepository;
@@ -107,6 +111,15 @@ public class SemesterDeadlineServiceImpl implements SemesterDeadlineService {
 
         LocalDateTime now = LocalDateTime.now();
         List<SemesterDeadline> toSave = new ArrayList<>();
+        // Các mốc đã lưu của học kỳ trước khi áp request, dùng kiểm tra thứ tự giữa các mốc liền nhau
+        List<SemesterDeadline> existing = semesterDeadlineRepository.findAllBySemesterId(semester.getId());
+        // Giữ giờ cũ trước khi vòng lặp bên dưới ghi giờ mới vào entity
+        Map<Long, LocalDateTime> oldStarts = new HashMap<>();
+        Map<Long, LocalDateTime> oldEnds = new HashMap<>();
+        for (SemesterDeadline d : existing) {
+            oldStarts.putIfAbsent(d.getTemplate().getId(), d.getStartDate());
+            oldEnds.putIfAbsent(d.getTemplate().getId(), d.getEndDate());
+        }
 
         for (DeadlineItemUpdateRequest item : request.getDeadlines()) {
             SemesterDeadline deadline = null;
@@ -144,17 +157,22 @@ public class SemesterDeadlineServiceImpl implements SemesterDeadlineService {
                 throw new AppException(ErrorCode.DEADLINE_SEMESTER_MISMATCH);
             }
 
+            // Chỉ được để trống giờ kết thúc khi mốc chưa từng có: xóa giờ đã lưu sẽ mở lại các phần đã khóa.
+            // Mốc đầu chuỗi luôn phải nhập đủ.
+            if (item.getEndDate() == null
+                    && (deadline.getEndDate() != null || isFirstMilestone(deadline.getTemplate()))) {
+                throw new AppException(ErrorCode.END_DATE_REQUIRED);
+            }
+
             deadline.setStartDate(item.getStartDate());
             deadline.setEndDate(item.getEndDate());
 
             if (item.getStatus() != null) {
                 deadline.setStatus(item.getStatus());
             } else {
-                if (item.getStartDate() == null || item.getEndDate() == null) {
+                if (item.getStartDate() == null || now.isBefore(item.getStartDate())) {
                     deadline.setStatus(DeadlineStatus.NOT_STARTED);
-                } else if (now.isBefore(item.getStartDate())) {
-                    deadline.setStatus(DeadlineStatus.NOT_STARTED);
-                } else if (now.isAfter(item.getEndDate())) {
+                } else if (deadline.isEndedAt(now)) {
                     deadline.setStatus(DeadlineStatus.COMPLETED);
                 } else {
                     deadline.setStatus(DeadlineStatus.IN_PROGRESS);
@@ -164,8 +182,62 @@ public class SemesterDeadlineServiceImpl implements SemesterDeadlineService {
             toSave.add(deadline);
         }
 
+        requireSequentialMilestones(existing, toSave, oldStarts, oldEnds);
+
         // Lưu vào cơ sở dữ liệu (chỉ lưu những mốc được set ngày)
         semesterDeadlineRepository.saveAll(toSave);
+    }
+
+    private boolean isFirstMilestone(DeadlineTemplate template) {
+        return template.getStage() == DeadlineStage.GIAO_NHAN && Integer.valueOf(1).equals(template.getOrderIndex());
+    }
+
+    /**
+     * Các mốc là 1 chuỗi liên tục (Giao nhận -> Thực hiện -> Đánh giá, trong giai đoạn theo orderIndex):
+     * mốc sau không được bắt đầu sớm hơn giờ kết thúc gần nhất còn giá trị ở phía trước (được bằng).
+     * Mốc ở giữa chưa đặt giờ kết thúc không làm đứt chuỗi.
+     * Xét trên dữ liệu sau khi áp cả batch, và chỉ xét cặp mà lần lưu này đổi giờ kết thúc của mốc trước
+     * hoặc giờ bắt đầu của mốc sau, để dữ liệu cũ sai ở chỗ khác không chặn việc lưu.
+     */
+    private void requireSequentialMilestones(List<SemesterDeadline> existing, List<SemesterDeadline> changed,
+                                             Map<Long, LocalDateTime> oldStarts, Map<Long, LocalDateTime> oldEnds) {
+        Map<Long, SemesterDeadline> merged = new HashMap<>();
+        existing.forEach(d -> merged.putIfAbsent(d.getTemplate().getId(), d));
+        changed.forEach(d -> merged.put(d.getTemplate().getId(), d));
+
+        // Sắp theo thứ tự khai báo của giai đoạn (không theo tên lưu trong DB)
+        List<DeadlineTemplate> chain = deadlineTemplateRepository.findAllByOrderByStageAscOrderIndexAsc().stream()
+                .sorted(Comparator.comparing(DeadlineTemplate::getStage)
+                        .thenComparing(DeadlineTemplate::getOrderIndex))
+                .toList();
+
+        // Mốc gần nhất phía trước đang có giờ kết thúc
+        DeadlineTemplate previousTemplate = null;
+        SemesterDeadline previous = null;
+        for (DeadlineTemplate nextTemplate : chain) {
+            SemesterDeadline next = merged.get(nextTemplate.getId());
+            DeadlineTemplate anchorTemplate = previousTemplate;
+            SemesterDeadline anchor = previous;
+            if (next != null && next.getEndDate() != null) {
+                previousTemplate = nextTemplate;
+                previous = next;
+            }
+            if (anchor == null || next == null || next.getStartDate() == null) {
+                continue;
+            }
+            if (Objects.equals(oldEnds.get(anchorTemplate.getId()), anchor.getEndDate())
+                    && Objects.equals(oldStarts.get(nextTemplate.getId()), next.getStartDate())) {
+                continue;
+            }
+            // So theo phút như trên giao diện (ô nhập giờ không có giây)
+            if (next.getStartDate().truncatedTo(ChronoUnit.MINUTES)
+                    .isBefore(anchor.getEndDate().truncatedTo(ChronoUnit.MINUTES))) {
+                throw new AppException(ErrorCode.DEADLINE_SEQUENCE_INVALID, String.format(
+                        "Thời gian bắt đầu của mốc \"%s\" (%s) không được sớm hơn thời gian kết thúc của mốc \"%s\" (%s)",
+                        nextTemplate.getName(), next.getStartDate().format(SEQUENCE_TIME_FORMATTER),
+                        anchorTemplate.getName(), anchor.getEndDate().format(SEQUENCE_TIME_FORMATTER)));
+            }
+        }
     }
 
     /**
@@ -180,7 +252,7 @@ public class SemesterDeadlineServiceImpl implements SemesterDeadlineService {
 
     /**
      * Kiểm tra thời điểm có nằm ngoài khoảng ngày của học kỳ không (so theo ngày, tính cả 2 đầu mút).
-     * Thời điểm null thì bỏ qua (đã được validate @NotNull ở DTO).
+     * Thời điểm null thì bỏ qua.
      */
     private boolean isOutsideSemester(LocalDateTime time, Semester semester) {
         if (time == null) {

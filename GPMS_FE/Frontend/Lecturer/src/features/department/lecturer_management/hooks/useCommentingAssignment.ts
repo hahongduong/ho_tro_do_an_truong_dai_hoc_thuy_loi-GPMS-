@@ -149,18 +149,6 @@ export function useCommentingAssignment({ semesterId }: UseCommentingAssignmentP
     return result
   }, [lecturers, filters.lecturerCategory, filters.lecturerSearch, filters.lecturerSort])
 
-  // Tự động chọn giảng viên đầu tiên trong danh sách hiển thị nếu chưa chọn
-  useEffect(() => {
-    if (filteredLecturers.length > 0) {
-      if (
-        selectedLecturerId === null ||
-        !filteredLecturers.some((l) => l.id === selectedLecturerId)
-      ) {
-        setSelectedLecturerId(filteredLecturers[0].id)
-      }
-    }
-  }, [filteredLecturers, selectedLecturerId])
-
   // Đối tượng giảng viên đang được chọn (Radio)
   const selectedLecturer = useMemo(() => {
     return lecturers.find((l) => l.id === selectedLecturerId) || null
@@ -183,6 +171,25 @@ export function useCommentingAssignment({ semesterId }: UseCommentingAssignmentP
     if (!selectedLecturer || selectedStudents.length === 0) return []
     return getConflictingStudents(selectedStudents, selectedLecturer)
   }, [selectedLecturer, selectedStudents])
+
+  // Nếu GV đang chọn bị trùng GVHD với SV vừa tích chọn → tự bỏ chọn radio
+  useEffect(() => {
+    if (hasSelectedConflict) {
+      setSelectedLecturerId(null)
+    }
+  }, [hasSelectedConflict])
+
+  // Tự động chọn giảng viên hợp lệ đầu tiên khi chưa tích SV nào
+  useEffect(() => {
+    if (filteredLecturers.length === 0) return
+    if (selectedStudents.length > 0) return
+    if (
+      selectedLecturerId === null ||
+      !filteredLecturers.some((l) => l.id === selectedLecturerId)
+    ) {
+      setSelectedLecturerId(filteredLecturers[0].id)
+    }
+  }, [filteredLecturers, selectedLecturerId, selectedStudents.length])
 
   // Thống kê số lượng
   const stats = useMemo(() => {

@@ -25,16 +25,16 @@ public class ScheduleDefenseSlotRequest {
     @Min(value = 1, message = "DEFENSE_SLOT_ORDER_MIN")
     Integer slotOrder;
 
-    @NotNull(message = "DEFENSE_SLOT_START_NULL")
+    // Không dùng: giờ bảo vệ của sinh viên lấy theo giờ của ca
     LocalDateTime defenseStartTime;
 
-    @NotNull(message = "DEFENSE_SLOT_END_NULL")
+    // Không dùng: giờ bảo vệ của sinh viên lấy theo giờ của ca
     LocalDateTime defenseEndTime;
 
     // Bỏ trống -> lấy địa điểm mặc định của Hội đồng
     @Size(max = 255, message = "DEFENSE_ROOM_TOO_LONG")
     String room;
 
-    // Ca bảo vệ chứa sinh viên (tùy chọn); bỏ trống -> giữ nguyên ca hiện tại
+    // Ca bảo vệ chứa sinh viên; bỏ trống -> giữ ca hiện tại. Sinh viên bắt buộc phải thuộc 1 ca
     UUID sessionPublicId;
 }

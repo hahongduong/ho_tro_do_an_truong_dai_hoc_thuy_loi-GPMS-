@@ -36,6 +36,8 @@ public class EvaluationSheetResponse {
     // Chỉ có khi phiếu đã nộp: tổng phiếu (không làm tròn) và điểm hướng dẫn (làm tròn 1 chữ số)
     BigDecimal totalScore;
     BigDecimal advisorScore;
+    // Ngưỡng đạt: điểm hướng dẫn dưới mức này thì sinh viên trượt, không được phản biện (FE dùng để cảnh báo)
+    BigDecimal passScore;
     LocalDateTime submittedAt;
     // Thời điểm lưu gần nhất (chưa sửa lần nào thì là lúc tạo phiếu)
     LocalDateTime updatedAt;

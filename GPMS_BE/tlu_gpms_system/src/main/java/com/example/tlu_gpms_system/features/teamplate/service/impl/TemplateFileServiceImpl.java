@@ -52,6 +52,9 @@ public class TemplateFileServiceImpl implements TemplateFileService {
 
     @Override
     @Transactional(readOnly = true)
+    // Danh sách đầy đủ (gồm cả loại nội bộ như phiếu nhận xét) chỉ dành cho cán bộ; sinh viên dùng /template/shared
+    @PreAuthorize("hasAnyRole('ADMIN', 'HEAD_OF_MAJOR', 'SECRETARY', 'CHAIRPERSON', 'COUNCIL_MEMBER', "
+            + "'SUPERVISOR', 'EXAMINER', 'COMMENTING_LECTURER')")
     public PageResponse<TemplateFileResponse> getAll(String keyword, FileType fileType, Pageable pageable) {
         return PageResponse.from(fileRepository.search(normalizeKeyword(keyword), fileType, pageable)
                 .map(templateFileMapping::toResponse));

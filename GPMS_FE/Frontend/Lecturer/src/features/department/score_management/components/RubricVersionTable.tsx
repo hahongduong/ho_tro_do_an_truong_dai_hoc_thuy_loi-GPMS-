@@ -25,9 +25,9 @@ const COLUMNS: [label: string, width: string, center: boolean][] = [
   ['STT', 'w-[5%]', true],
   ['Tên biểu mẫu', 'w-[22%]', false],
   ['Trạng thái', 'w-[11%]', false],
-  ['Bắt đầu', 'w-[12%]', true],
-  ['Kết thúc', 'w-[12%]', true],
-  ['Học kỳ', 'w-[12%]', true],
+  ['Bắt đầu', 'w-[12%]', false],
+  ['Kết thúc', 'w-[12%]', false],
+  ['Học kỳ', 'w-[12%]', false],
   ['Sửa gần nhất', 'w-[14%]', false],
   ['Thao tác', 'w-[12%]', true],
 ]
@@ -100,7 +100,7 @@ export function RubricVersionTable({
       <div className="overflow-x-auto">
         <table className="w-full min-w-[960px] table-fixed border-collapse">
           <thead>
-            <tr className="h-10 border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+            <tr className="h-10 border-b border-slate-200 bg-slate-100 text-[11px] font-bold tracking-wider text-slate-700 uppercase">
               {COLUMNS.map(([label, width, center]) => (
                 <th key={label} scope="col" className={`${width} px-3 ${center ? 'text-center' : 'text-left'}`}>
                   {label}

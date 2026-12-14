@@ -2392,6 +2392,95 @@ class TeacherServiceImplTest {
         verify(accountRepository, never()).save(any());
     }
 
+    // ===== validateNewTeachers / createNewTeachers (giáo viên mới khi import GVHD) =====
+
+    // validateNewTeachers(List<TeacherCreationRequest> requests)
+    @Test
+    @UnitTestCase(id = "UTC131", method = "validateNewTeachers", type = Type.NORMAL,
+            precondition = "The logged-in user is an Admin; email an.nv@tlu.edu.vn, phone 0912345678 and code GV001 are not used yet",
+            input = "requests = [{GV001, Nguyễn Văn An, an.nv@tlu.edu.vn, 0912345678, organization empty, major KTPM, TS.}, {GV002, Trần Thị Bình, binh.tt@tlu.edu.vn, phone empty, major KTPM, TS.}]",
+            returns = "[null, \"" + "Số điện thoại không được để trống" + "\"]: the first lecturer is valid (organization filled in as Trường Đại học Thủy lợi), the second misses the phone. Nothing is saved")
+    void UTC131_validateNewTeachers_mixedRows_returnErrorPerRowWithoutSaving() {
+        TeacherCreationRequest valid = validCreationRequest("KTPM");
+        TeacherCreationRequest noPhone = TeacherCreationRequest.builder()
+                .teacherCode("GV002").firstName("Trần Thị").lastName("Bình")
+                .email("binh.tt@tlu.edu.vn").phone("").major("KTPM").academicTitle("TS.")
+                .build();
+        stubImportBase(adminScope);
+        stubNewIdentity("an.nv@tlu.edu.vn", "0912345678");
+        given(teacherRepository.existsByTeacherCode(eq("GV001"))).willReturn(false);
+
+        List<String> result = teacherService.validateNewTeachers(List.of(valid, noPhone));
+
+        assertThat(result).containsExactly(null, ErrorCode.PHONE_EMPTY.getMessage());
+        verify(accountRepository, never()).saveAll(anyList());
+        verify(teacherRepository, never()).saveAll(anyList());
+    }
+
+    // validateNewTeachers(List<TeacherCreationRequest> requests)
+    @Test
+    @UnitTestCase(id = "UTC132", method = "validateNewTeachers", type = Type.ABNORMAL,
+            precondition = "Email an.nv@tlu.edu.vn already belongs to the locked lecturer Nguyễn Văn An (code GV009)",
+            input = "requests = [{GV001, Nguyễn Văn An, an.nv@tlu.edu.vn, 0912345678, major KTPM, TS.}]",
+            returns = "[\"Email trùng với tài khoản đã tồn tại trong hệ thống\"]; the existing lecturer is not reactivated or changed")
+    void UTC132_validateNewTeachers_emailOfExistingTeacher_returnDuplicateWithoutChanging() {
+        Account account = buildAccount(200L, "an.nv@tlu.edu.vn", "Nguyễn Văn", "An", "0912345678", false);
+        Teacher existing = buildTeacher(100L, "GV009", TLU, majorKtpm, titleThs, account);
+        stubImportBase(adminScope);
+        stubExistingIdentity(account, existing, "0912345678", List.of(account));
+
+        List<String> result = teacherService.validateNewTeachers(List.of(validCreationRequest("KTPM")));
+
+        assertThat(result).containsExactly("Email trùng với tài khoản đã tồn tại trong hệ thống");
+        assertThat(account.getStatus()).isFalse();
+        assertThat(existing.getTeacherCode()).isEqualTo("GV009");
+        assertThat(existing.getAcademicTitle()).isSameAs(titleThs);
+        verify(accountRepository, never()).saveAll(anyList());
+    }
+
+    // createNewTeachers(List<TeacherCreationRequest> requests)
+    @Test
+    @UnitTestCase(id = "UTC133", method = "createNewTeachers", type = Type.NORMAL,
+            precondition = "The logged-in user is an Admin; email an.nv@tlu.edu.vn, phone 0912345678 and code GV001 are not used yet",
+            input = "requests = [{GV001, Nguyễn Văn An, an.nv@tlu.edu.vn, 0912345678, organization empty, major KTPM, TS.}]",
+            returns = "A new active account with the Giảng viên role and lecturer GV001 (Trường Đại học Thủy lợi, Kỹ thuật phần mềm, Tiến sĩ) are saved and the saved lecturer is returned")
+    void UTC133_createNewTeachers_validRow_saveAndReturnTeacher() {
+        stubImportBase(adminScope);
+        stubNewIdentity("an.nv@tlu.edu.vn", "0912345678");
+        given(teacherRepository.existsByTeacherCode(eq("GV001"))).willReturn(false);
+
+        List<Teacher> result = teacherService.createNewTeachers(List.of(validCreationRequest("KTPM")));
+
+        Account savedAccount = captureSavedAccounts().get(0);
+        assertThat(savedAccount.getStatus()).isTrue();
+        assertThat(savedAccount.getRoles()).containsExactly(lecturerRole);
+        List<Teacher> savedTeachers = captureSavedTeachers();
+        assertThat(result).containsExactlyElementsOf(savedTeachers);
+        assertThat(result.get(0).getTeacherCode()).isEqualTo("GV001");
+        assertThat(result.get(0).getOrganization()).isEqualTo(TLU);
+        assertThat(result.get(0).getMajor()).isSameAs(majorKtpm);
+        assertThat(result.get(0).getAcademicTitle()).isSameAs(titleTs);
+        assertThat(result.get(0).getAccount()).isSameAs(savedAccount);
+    }
+
+    // createNewTeachers(List<TeacherCreationRequest> requests)
+    @Test
+    @UnitTestCase(id = "UTC134", method = "createNewTeachers", type = Type.ABNORMAL,
+            precondition = "The logged-in user is an Admin",
+            input = "requests = [{GV001, Nguyễn Văn An, an.nv@tlu.edu.vn, phone \"09123\", major KTPM, TS.}]",
+            exception = "Giáo viên an.nv@tlu.edu.vn: Số điện thoại phải gồm 10 chữ số và bắt đầu bằng số 0")
+    void UTC134_createNewTeachers_invalidRow_throwAppExceptionWithoutSaving() {
+        TeacherCreationRequest request = validCreationRequest("KTPM");
+        request.setPhone("09123");
+        stubImportBase(adminScope);
+
+        assertThatThrownBy(() -> teacherService.createNewTeachers(List.of(request)))
+                .isInstanceOf(AppException.class)
+                .hasMessage("Giáo viên an.nv@tlu.edu.vn: Số điện thoại phải gồm 10 chữ số và bắt đầu bằng số 0")
+                .extracting("errorCode").isEqualTo(ErrorCode.PHONE_INVALID);
+        verify(accountRepository, never()).saveAll(anyList());
+        verify(teacherRepository, never()).saveAll(anyList());
+    }
     // ===== Helper =====
 
     // Stub chung cho pipeline thêm giáo viên: phạm vi ngành, danh mục ngành, danh mục học hàm
@@ -2543,5 +2632,445 @@ class TeacherServiceImplTest {
         assertThat(teacherCuong.getMajor()).isSameAs(oldMajor);
         assertThat(teacherCuong.getOrganization()).isEqualTo(TLU);
         verify(teacherRepository, never()).save(any());
+    }
+
+    // getAllTeachersList(UUID semesterId, String keyword, UUID majorId, String unitType, Boolean isAssigned)
+    @Test
+    @UnitTestCase(id = "UTC110", method = "getAllTeachersList", type = Type.NORMAL,
+            precondition = "Active lecturers: Nguyễn Văn An (Trường Đại học Thủy lợi), Trần Thị Bình (Trường Đại học Bách khoa Hà Nội, gmail) and Lê Minh Cường (no organization recorded, email @tlu.edu.vn); no current semester",
+            input = "semesterId = null\n" +
+                    "keyword = null\n" +
+                    "majorId = null\n" +
+                    "unitType = \"INTERNAL\"\n" +
+                    "isAssigned = null",
+            returns = "The returned list contains 2 internal lecturers: \"Nguyễn Văn An\" and \"Lê Minh Cường\" (recognised by the university email); Trần Thị Bình is excluded")
+    void UTC110_getAllTeachersList_internalUnitType_returnInternalTeachers() {
+        teacherCuong.setOrganization(null);
+        given(semesterService.findCurrentSemesterEntity()).willReturn(Optional.empty());
+        given(teacherRepository.findAllActiveTeachers()).willReturn(List.of(teacherAn, teacherBinh, teacherCuong));
+
+        List<TeacherResponse> result = teacherService.getAllTeachersList(null, null, null, "INTERNAL", null);
+
+        assertThat(result).extracting(TeacherResponse::getName).containsExactly("Nguyễn Văn An", "Lê Minh Cường");
+    }
+
+    // importTeachers(MultipartFile file)
+    @Test
+    @UnitTestCase(id = "UTC111", method = "importTeachers", type = Type.NORMAL,
+            precondition = "The logged-in user is the Head of the major Kỹ thuật phần mềm; email binh.tt@gmail.com, phone 0987654321 and code GV002 are not used; the major \"Kinh tế\" is not in the catalog",
+            input = "file = .xlsx file with 2 rows: row 2 external lecturer GV002 Trần Thị Bình (binh.tt@gmail.com, Trường Đại học Bách khoa Hà Nội, no major, ThS); row 3 internal lecturer GV001 Nguyễn Văn An with major \"Kinh tế\"",
+            returns = "2 rows processed: 1 success, 1 error. The external lecturer is saved without a major (no major scope check for external lecturers); row 3 only reports the unknown major, not an out-of-scope error",
+            log = "Row 2: \"Thêm giáo viên thành công\"; Row 3: \"Ngành học không tồn tại trong hệ thống\"")
+    void UTC111_importTeachers_headOfMajorExternalAndUnknownMajor_skipScopeCheck() throws IOException {
+        MultipartFile file = buildTeacherExcel(List.of(
+                List.of("GV002", "Trần Thị", "Bình", "binh.tt@gmail.com", "0987654321", HUST, "", "ThS"),
+                List.of("GV001", "Nguyễn Văn", "An", "an.nv@tlu.edu.vn", "0912345678", TLU, "Kinh tế", "TS.")));
+        stubImportBase(ktpmHeadScope);
+        stubNewIdentity("binh.tt@gmail.com", "0987654321");
+        given(teacherRepository.existsByTeacherCode(eq("GV002"))).willReturn(false);
+
+        TeacherImportResponse response = teacherService.importTeachers(file);
+
+        assertThat(response.getSuccessCount()).isEqualTo(1);
+        assertThat(response.getErrorCount()).isEqualTo(1);
+        assertThat(response.getRowResults().get(0).getMessage()).isEqualTo("Thêm giáo viên thành công");
+        assertThat(response.getRowResults().get(1).getMessage()).isEqualTo("Ngành học không tồn tại trong hệ thống");
+        Teacher saved = captureSavedTeachers().get(0);
+        assertThat(saved.getTeacherCode()).isEqualTo("GV002");
+        assertThat(saved.getMajor()).isNull();
+    }
+
+    // importTeachers(MultipartFile file)
+    @Test
+    @UnitTestCase(id = "UTC112", method = "importTeachers", type = Type.NORMAL,
+            precondition = "Lecturer Nguyễn Văn An (GV001, phone 0912345678, Tiến sĩ) already exists with an active account; the catalog contains the title Phó Giáo sư",
+            input = "file = .xlsx file with 1 row for Nguyễn Văn An with the same information except the academic title \"PGS.TS.\"",
+            returns = "0 rows imported, 1 warning; the academic title of Nguyễn Văn An is changed to Phó Giáo sư on the lecturer record, no account is saved in batch",
+            log = "Giáo viên đã có trong hệ thống, thông tin không thay đổi")
+    void UTC112_importTeachers_activeTeacherNewTitle_updateTitleAndWarn() throws IOException {
+        MultipartFile file = buildTeacherExcel(List.of(
+                List.of("GV001", "Nguyễn Văn", "An", "an.nv@tlu.edu.vn", "0912345678", TLU, "KTPM", "PGS.TS.")));
+        stubImportBase(adminScope);
+        stubExistingIdentity(accAn, teacherAn, "0912345678", List.of(accAn));
+
+        TeacherImportResponse response = teacherService.importTeachers(file);
+
+        assertThat(response.getWarningCount()).isEqualTo(1);
+        assertThat(response.getRowResults().get(0).getStatus()).isEqualTo(RowImportStatus.WARNING);
+        assertThat(teacherAn.getAcademicTitle()).isSameAs(titlePgs);
+        verify(accountRepository, never()).saveAll(anyList());
+    }
+
+    // importTeachers(MultipartFile file)
+    @Test
+    @UnitTestCase(id = "UTC113", method = "importTeachers", type = Type.NORMAL,
+            precondition = "Lecturer Nguyễn Văn An (GV001, phone 0912345678, organization \"ĐH Thủy lợi\", major Kỹ thuật phần mềm, Tiến sĩ) exists with a locked account",
+            input = "file = .xlsx file with 1 row re-importing Nguyễn Văn An with organization \"Trường Đại học Thủy lợi\", major \"CNTT\" and title \"PGS.TS.\", code and phone unchanged",
+            returns = "1/1 row imported successfully; the account is unlocked, the organization becomes \"Trường Đại học Thủy lợi\", the major becomes Công nghệ thông tin and the title becomes Phó Giáo sư",
+            log = "Đã kích hoạt lại và cập nhật: Đơn vị công tác, Ngành, Học hàm, học vị")
+    void UTC113_importTeachers_lockedTeacherOrgMajorTitleChanged_reactivateAndUpdate() throws IOException {
+        accAn.setStatus(false);
+        teacherAn.setOrganization("ĐH Thủy lợi");
+        MultipartFile file = buildTeacherExcel(List.of(
+                List.of("GV001", "Nguyễn Văn", "An", "an.nv@tlu.edu.vn", "0912345678", TLU, "CNTT", "PGS.TS.")));
+        stubImportBase(adminScope);
+        stubExistingIdentity(accAn, teacherAn, "0912345678", List.of(accAn));
+
+        TeacherImportResponse response = teacherService.importTeachers(file);
+
+        assertThat(response.getSuccessCount()).isEqualTo(1);
+        assertThat(response.getRowResults().get(0).getMessage())
+                .isEqualTo("Đã kích hoạt lại và cập nhật: Đơn vị công tác, Ngành, Học hàm, học vị");
+        assertThat(captureSavedTeachers()).containsExactly(teacherAn);
+        assertThat(accAn.getStatus()).isTrue();
+        assertThat(teacherAn.getOrganization()).isEqualTo(TLU);
+        assertThat(teacherAn.getMajor()).isSameAs(majorCntt);
+        assertThat(teacherAn.getAcademicTitle()).isSameAs(titlePgs);
+    }
+
+    // importTeachers(MultipartFile file)
+    @Test
+    @UnitTestCase(id = "UTC114", method = "importTeachers", type = Type.NORMAL,
+            precondition = "The logged-in user is an Admin; the title catalog contains Thạc sĩ (listed twice), Tiến sĩ, Phó Giáo sư, Giáo sư and one entry without identifier; none of the 4 lecturers in the file exists yet",
+            input = "file = .xlsx file with 4 new internal lecturers of major KTPM whose titles are written freely: \"PGS. TS\", \"GS. TS\", \"TS khoa học\", \"ThS kỹ thuật\"",
+            returns = "4/4 rows imported successfully; the titles are recognised by keyword as Phó Giáo sư, Giáo sư, Tiến sĩ and Thạc sĩ",
+            log = "Thêm giáo viên thành công")
+    void UTC114_importTeachers_freeTextTitles_resolveByKeyword() throws IOException {
+        MultipartFile file = buildTeacherExcel(List.of(
+                List.of("GV011", "Phạm Văn", "Hải", "hai.pv@tlu.edu.vn", "0911000001", TLU, "KTPM", "PGS. TS"),
+                List.of("GV012", "Đỗ Thị", "Lan", "lan.dt@tlu.edu.vn", "0911000002", TLU, "KTPM", "GS. TS"),
+                List.of("GV013", "Vũ Minh", "Khoa", "khoa.vm@tlu.edu.vn", "0911000003", TLU, "KTPM", "TS khoa học"),
+                List.of("GV014", "Hoàng Thu", "Trang", "trang.ht@tlu.edu.vn", "0911000004", TLU, "KTPM", "ThS kỹ thuật")));
+        given(majorScopeResolver.current()).willReturn(adminScope);
+        given(majorService.getAllMajorEntities()).willReturn(List.of(majorKtpm, majorCntt));
+        given(academicTitleRepository.findAll()).willReturn(List.of(titleThs, titleTs, titlePgs, titleGs,
+                new AcademicTitle(1L, "MASTER", "Thạc sĩ", "ThS.", 1), new AcademicTitle(null, null, null, null, 5)));
+        stubAnyNewIdentity();
+
+        TeacherImportResponse response = teacherService.importTeachers(file);
+
+        assertThat(response.getSuccessCount()).isEqualTo(4);
+        assertThat(captureSavedTeachers()).extracting(t -> t.getAcademicTitle().getAbbreviation())
+                .containsExactly("PGS.TS.", "GS.TS.", "TS.", "ThS.");
+    }
+
+    // importTeachers(MultipartFile file)
+    @Test
+    @UnitTestCase(id = "UTC115", method = "importTeachers", type = Type.BOUNDARY,
+            precondition = "The logged-in user is an Admin; the academic title catalog is empty; none of the 2 lecturers in the file exists yet",
+            input = "file = .xlsx file with 2 new internal lecturers of major KTPM with titles \"PGS. TS\" and \"ThS kỹ thuật\"",
+            returns = "2/2 rows imported successfully (titles accepted by keyword) but both lecturers are saved without an academic title because the catalog has no matching entry",
+            log = "Thêm giáo viên thành công")
+    void UTC115_importTeachers_emptyTitleCatalog_saveWithoutTitle() throws IOException {
+        MultipartFile file = buildTeacherExcel(List.of(
+                List.of("GV011", "Phạm Văn", "Hải", "hai.pv@tlu.edu.vn", "0911000001", TLU, "KTPM", "PGS. TS"),
+                List.of("GV014", "Hoàng Thu", "Trang", "trang.ht@tlu.edu.vn", "0911000004", TLU, "KTPM", "ThS kỹ thuật")));
+        given(majorScopeResolver.current()).willReturn(adminScope);
+        given(majorService.getAllMajorEntities()).willReturn(List.of(majorKtpm, majorCntt));
+        given(academicTitleRepository.findAll()).willReturn(List.of());
+        stubAnyNewIdentity();
+
+        TeacherImportResponse response = teacherService.importTeachers(file);
+
+        assertThat(response.getSuccessCount()).isEqualTo(2);
+        assertThat(captureSavedTeachers()).extracting(Teacher::getAcademicTitle).containsExactly(null, null);
+    }
+
+    // createTeacher(TeacherCreationRequest request)
+    @Test
+    @UnitTestCase(id = "UTC116", method = "createTeacher", type = Type.NORMAL,
+            precondition = "The logged-in user is an Admin; the catalog contains the major Kỹ thuật phần mềm and the title Phó Giáo sư (identifier 3); email an.nv@tlu.edu.vn, phone 0912345678 and code GV001 are not used yet",
+            input = "request = {teacherCode: \"GV001\", firstName: \"Nguyễn Văn\", lastName: \"An\", email: \"an.nv@tlu.edu.vn\", phone: \"0912345678\", major: \"KTPM\", academicTitle: \"TS.\", academicTitleId: 3}",
+            returns = "Success result (code 1000); lecturer GV001 is saved with the title Phó Giáo sư chosen by identifier (the title text is ignored)",
+            log = "Thêm giáo viên thành công")
+    void UTC116_createTeacher_titleById_useTitleFromCatalog() {
+        TeacherCreationRequest request = validCreationRequest("KTPM");
+        request.setAcademicTitleId(3L);
+        stubImportBase(adminScope);
+        stubNewIdentity("an.nv@tlu.edu.vn", "0912345678");
+        given(teacherRepository.findByTeacherCode(eq("GV001"))).willReturn(Optional.empty());
+        given(teacherRepository.existsByTeacherCode(eq("GV001"))).willReturn(false);
+
+        TeacherCreationResult result = teacherService.createTeacher(request);
+
+        assertThat(result.getCode()).isEqualTo(1000);
+        assertThat(captureSavedTeachers().get(0).getAcademicTitle()).isSameAs(titlePgs);
+    }
+
+    // createTeacher(TeacherCreationRequest request)
+    @Test
+    @UnitTestCase(id = "UTC117", method = "createTeacher", type = Type.BOUNDARY,
+            precondition = "The logged-in user is an Admin; no academic title has identifier 99; email an.nv@tlu.edu.vn, phone 0912345678 and code GV001 are not used yet",
+            input = "request = {teacherCode: \"GV001\", firstName: \"Nguyễn Văn\", lastName: \"An\", email: \"an.nv@tlu.edu.vn\", phone: \"0912345678\", major: \"KTPM\", academicTitle: null, academicTitleId: 99}",
+            returns = "Success result (code 1000); lecturer GV001 is saved without an academic title",
+            log = "Thêm giáo viên thành công")
+    void UTC117_createTeacher_unknownTitleIdNoText_saveWithoutTitle() {
+        TeacherCreationRequest request = validCreationRequest("KTPM");
+        request.setAcademicTitle(null);
+        request.setAcademicTitleId(99L);
+        stubImportBase(adminScope);
+        stubNewIdentity("an.nv@tlu.edu.vn", "0912345678");
+        given(teacherRepository.findByTeacherCode(eq("GV001"))).willReturn(Optional.empty());
+        given(teacherRepository.existsByTeacherCode(eq("GV001"))).willReturn(false);
+
+        TeacherCreationResult result = teacherService.createTeacher(request);
+
+        assertThat(result.getCode()).isEqualTo(1000);
+        assertThat(captureSavedTeachers().get(0).getAcademicTitle()).isNull();
+    }
+
+    // updateTeacher(String id, TeacherUpdateRequest request)
+    @Test
+    @UnitTestCase(id = "UTC118", method = "updateTeacher", type = Type.BOUNDARY,
+            precondition = "The logged-in user is an Admin; lecturer Nguyễn Văn An (phone 0912345678) exists; the phone 0999888777 is recorded on the same account of Nguyễn Văn An",
+            input = "id = \"200\" (internal number of lecturer Nguyễn Văn An)\n" +
+                    "request = {phone: \"0999888777\"}",
+            returns = "The phone is not treated as a duplicate; the phone of Nguyễn Văn An becomes 0999888777 and changes are saved")
+    void UTC118_updateTeacher_phoneOwnedBySameAccount_saveChanges() {
+        TeacherUpdateRequest request = TeacherUpdateRequest.builder().phone("0999888777").build();
+        given(teacherRepository.findById(eq(200L))).willReturn(Optional.of(teacherAn));
+        given(majorScopeResolver.current()).willReturn(adminScope);
+        given(accountRepository.findByPhone(eq("0999888777"))).willReturn(Optional.of(accAn));
+
+        teacherService.updateTeacher("200", request);
+
+        assertThat(accAn.getPhone()).isEqualTo("0999888777");
+        verify(accountRepository).save(accAn);
+        verify(teacherRepository).save(teacherAn);
+    }
+
+    // updateTeacher(String id, TeacherUpdateRequest request)
+    @Test
+    @UnitTestCase(id = "UTC119", method = "updateTeacher", type = Type.NORMAL,
+            precondition = "The logged-in user is an Admin; lecturer Nguyễn Văn An (email an.nv@tlu.edu.vn, major Kỹ thuật phần mềm) exists without an organization recorded",
+            input = "id = \"200\" (internal number of lecturer Nguyễn Văn An)\n" +
+                    "request = {lastName: \"Anh\", other fields not sent}",
+            returns = "The lecturer is recognised as internal by the university email; the organization is filled with \"Trường Đại học Thủy lợi\", the last name becomes \"Anh\", the major is kept; changes are saved")
+    void UTC119_updateTeacher_internalWithoutOrganization_fillUniversityName() {
+        teacherAn.setOrganization(null);
+        TeacherUpdateRequest request = TeacherUpdateRequest.builder().lastName("Anh").build();
+        given(teacherRepository.findById(eq(200L))).willReturn(Optional.of(teacherAn));
+        given(majorScopeResolver.current()).willReturn(adminScope);
+
+        teacherService.updateTeacher("200", request);
+
+        assertThat(teacherAn.getOrganization()).isEqualTo(TLU);
+        assertThat(accAn.getLastName()).isEqualTo("Anh");
+        assertThat(teacherAn.getMajor()).isSameAs(majorKtpm);
+        verify(teacherRepository).save(teacherAn);
+    }
+
+    // updateTeacher(String id, TeacherUpdateRequest request)
+    @Test
+    @UnitTestCase(id = "UTC120", method = "updateTeacher", type = Type.ABNORMAL,
+            precondition = "No lecturer has the given identifier as public identifier or as lecturer code",
+            input = "id = \"9f1c2d3e-0000-4000-8000-000000000999\" (identifier format, not used)\n" +
+                    "request = {phone: \"0999888777\"}",
+            exception = "Không tìm thấy thông tin giảng viên")
+    void UTC120_updateTeacher_unknownPublicId_throwAppException() {
+        String id = "9f1c2d3e-0000-4000-8000-000000000999";
+        TeacherUpdateRequest request = TeacherUpdateRequest.builder().phone("0999888777").build();
+        given(teacherRepository.findByPublicId(eq(UUID.fromString(id)))).willReturn(Optional.empty());
+        given(teacherRepository.findByTeacherCode(eq(id))).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> teacherService.updateTeacher(id, request))
+                .isInstanceOf(AppException.class)
+                .hasMessage("Không tìm thấy thông tin giảng viên")
+                .extracting("errorCode").isEqualTo(ErrorCode.TEACHER_NOT_FOUND);
+        verify(teacherRepository, never()).save(any());
+    }
+
+    // updateTeacher(String id, TeacherUpdateRequest request)
+    @Test
+    @UnitTestCase(id = "UTC121", method = "updateTeacher", type = Type.BOUNDARY,
+            precondition = "The logged-in user is an Admin; lecturer GV004 Phạm Huy exists without an organization and without an email",
+            input = "id = \"GV004\"\n" +
+                    "request = {firstName: \"Phạm Quang\", other fields not sent}",
+            returns = "The lecturer cannot be recognised as internal, so it is treated as an external lecturer: the major stays empty, the first name becomes \"Phạm Quang\"; changes are saved")
+    void UTC121_updateTeacher_noOrganizationNoEmail_treatAsExternal() {
+        Account accHuy = buildAccount(103L, null, "Phạm", "Huy", "0900000000", true);
+        Teacher teacherHuy = buildTeacher(203L, "GV004", null, null, titleThs, accHuy);
+        TeacherUpdateRequest request = TeacherUpdateRequest.builder().firstName("Phạm Quang").build();
+        given(teacherRepository.findByTeacherCode(eq("GV004"))).willReturn(Optional.of(teacherHuy));
+        given(majorScopeResolver.current()).willReturn(adminScope);
+
+        teacherService.updateTeacher("GV004", request);
+
+        assertThat(accHuy.getFirstName()).isEqualTo("Phạm Quang");
+        assertThat(teacherHuy.getMajor()).isNull();
+        verify(accountRepository).save(accHuy);
+        verify(teacherRepository).save(teacherHuy);
+    }
+
+    // updateTeacher(String id, TeacherUpdateRequest request)
+    @Test
+    @UnitTestCase(id = "UTC122", method = "updateTeacher", type = Type.NORMAL,
+            precondition = "The logged-in user is an Admin; lecturer Nguyễn Văn An (Tiến sĩ) exists; no title is named exactly \"PGS\" but the catalog has the abbreviation PGS.TS.",
+            input = "id = \"200\" (internal number of lecturer Nguyễn Văn An)\n" +
+                    "request = {academicTitle: \"PGS\"}",
+            returns = "The title is matched by its group abbreviation PGS.TS.; the lecturer is saved with the title Phó Giáo sư")
+    void UTC122_updateTeacher_titleByCategory_saveTitle() {
+        stubUpdateTitleBase("PGS");
+        given(academicTitleRepository.findByAbbreviation(eq("PGS.TS."))).willReturn(Optional.of(titlePgs));
+
+        teacherService.updateTeacher("200", TeacherUpdateRequest.builder().academicTitle("PGS").build());
+
+        assertThat(teacherAn.getAcademicTitle()).isSameAs(titlePgs);
+        verify(teacherRepository).save(teacherAn);
+    }
+
+    // updateTeacher(String id, TeacherUpdateRequest request)
+    @Test
+    @UnitTestCase(id = "UTC123", method = "updateTeacher", type = Type.NORMAL,
+            precondition = "The logged-in user is an Admin; lecturer Nguyễn Văn An (Tiến sĩ) exists; the catalog has no abbreviation \"pgs.ts\" nor \"PGS.TS.\" but has the code ASSOCIATE_PROFESSOR (Phó Giáo sư)",
+            input = "id = \"200\" (internal number of lecturer Nguyễn Văn An)\n" +
+                    "request = {academicTitle: \"pgs.ts\"}",
+            returns = "The title is matched by keyword and found by the code ASSOCIATE_PROFESSOR; the lecturer is saved with the title Phó Giáo sư")
+    void UTC123_updateTeacher_lowercasePgs_fallbackToCode() {
+        stubUpdateTitleBase("pgs.ts");
+        given(academicTitleRepository.findByAbbreviation(eq("PGS.TS."))).willReturn(Optional.empty());
+        given(academicTitleRepository.findByCode(eq("ASSOCIATE_PROFESSOR"))).willReturn(Optional.of(titlePgs));
+
+        teacherService.updateTeacher("200", TeacherUpdateRequest.builder().academicTitle("pgs.ts").build());
+
+        assertThat(teacherAn.getAcademicTitle()).isSameAs(titlePgs);
+    }
+
+    // updateTeacher(String id, TeacherUpdateRequest request)
+    @Test
+    @UnitTestCase(id = "UTC124", method = "updateTeacher", type = Type.NORMAL,
+            precondition = "The logged-in user is an Admin; lecturer Nguyễn Văn An (Tiến sĩ) exists; the catalog has the abbreviation GS.TS. (Giáo sư)",
+            input = "id = \"200\" (internal number of lecturer Nguyễn Văn An)\n" +
+                    "request = {academicTitle: \"gs.ts\"}",
+            returns = "The title is matched by keyword; the lecturer is saved with the title Giáo sư")
+    void UTC124_updateTeacher_lowercaseGs_saveProfessorTitle() {
+        stubUpdateTitleBase("gs.ts");
+        given(academicTitleRepository.findByAbbreviation(eq("GS.TS."))).willReturn(Optional.of(titleGs));
+
+        teacherService.updateTeacher("200", TeacherUpdateRequest.builder().academicTitle("gs.ts").build());
+
+        assertThat(teacherAn.getAcademicTitle()).isSameAs(titleGs);
+    }
+
+    // updateTeacher(String id, TeacherUpdateRequest request)
+    @Test
+    @UnitTestCase(id = "UTC125", method = "updateTeacher", type = Type.NORMAL,
+            precondition = "The logged-in user is an Admin; lecturer Nguyễn Văn An (Thạc sĩ) exists; the catalog has no abbreviation \"TS.\" but has the code DOCTOR (Tiến sĩ)",
+            input = "id = \"200\" (internal number of lecturer Nguyễn Văn An)\n" +
+                    "request = {academicTitle: \"ts\"}",
+            returns = "The title is matched by keyword and found by the code DOCTOR; the lecturer is saved with the title Tiến sĩ")
+    void UTC125_updateTeacher_lowercaseTs_fallbackToCode() {
+        teacherAn.setAcademicTitle(titleThs);
+        stubUpdateTitleBase("ts");
+        given(academicTitleRepository.findByAbbreviation(eq("TS."))).willReturn(Optional.empty());
+        given(academicTitleRepository.findByCode(eq("DOCTOR"))).willReturn(Optional.of(titleTs));
+
+        teacherService.updateTeacher("200", TeacherUpdateRequest.builder().academicTitle("ts").build());
+
+        assertThat(teacherAn.getAcademicTitle()).isSameAs(titleTs);
+    }
+
+    // updateTeacher(String id, TeacherUpdateRequest request)
+    @Test
+    @UnitTestCase(id = "UTC126", method = "updateTeacher", type = Type.NORMAL,
+            precondition = "The logged-in user is an Admin; lecturer Nguyễn Văn An (Tiến sĩ) exists; the catalog has the abbreviation ThS. (Thạc sĩ)",
+            input = "id = \"200\" (internal number of lecturer Nguyễn Văn An)\n" +
+                    "request = {academicTitle: \"ths\"}",
+            returns = "The title is matched by keyword; the lecturer is saved with the title Thạc sĩ")
+    void UTC126_updateTeacher_lowercaseThs_saveMasterTitle() {
+        stubUpdateTitleBase("ths");
+        given(academicTitleRepository.findByAbbreviation(eq("ThS."))).willReturn(Optional.of(titleThs));
+
+        teacherService.updateTeacher("200", TeacherUpdateRequest.builder().academicTitle("ths").build());
+
+        assertThat(teacherAn.getAcademicTitle()).isSameAs(titleThs);
+    }
+
+    // updateTeacher(String id, TeacherUpdateRequest request)
+    @Test
+    @UnitTestCase(id = "UTC127", method = "updateTeacher", type = Type.ABNORMAL,
+            precondition = "The logged-in user is an Admin; lecturer Nguyễn Văn An (Tiến sĩ) exists; no academic title matches \"Kỹ sư\"",
+            input = "id = \"200\" (internal number of lecturer Nguyễn Văn An)\n" +
+                    "request = {academicTitle: \"Kỹ sư\"}",
+            returns = "The unknown title is ignored; the lecturer keeps the title Tiến sĩ and the record is saved")
+    void UTC127_updateTeacher_unknownTitleText_keepCurrentTitle() {
+        stubUpdateTitleBase("Kỹ sư");
+
+        teacherService.updateTeacher("200", TeacherUpdateRequest.builder().academicTitle("Kỹ sư").build());
+
+        assertThat(teacherAn.getAcademicTitle()).isSameAs(titleTs);
+        verify(teacherRepository).save(teacherAn);
+    }
+
+    // Email/SĐT của mọi dòng đều mới, role LECTURER đã có, mã GV chưa ai dùng
+    private void stubAnyNewIdentity() {
+        given(accountRepository.findAllByEmailIn(any())).willReturn(List.of());
+        given(accountRepository.findAllByPhoneIn(any())).willReturn(List.of());
+        given(roleRepository.findById(eq("LECTURER"))).willReturn(Optional.of(lecturerRole));
+        given(teacherRepository.existsByTeacherCode(anyString())).willReturn(false);
+    }
+
+    // Cập nhật học hàm bằng chữ cho GV An: không khớp tên chính xác; chữ không tự suy ra nhóm danh mục thì cũng không khớp viết tắt
+    private void stubUpdateTitleBase(String text) {
+        given(teacherRepository.findById(eq(200L))).willReturn(Optional.of(teacherAn));
+        given(majorScopeResolver.current()).willReturn(adminScope);
+        given(academicTitleRepository.findByText(eq(text))).willReturn(Optional.empty());
+        if (!"PGS".equals(text)) {
+            given(academicTitleRepository.findByAbbreviation(eq(text))).willReturn(Optional.empty());
+        }
+    }
+
+    // importTeachers(MultipartFile file)
+    @Test
+    @UnitTestCase(id = "UTC128", method = "importTeachers", type = Type.ABNORMAL,
+            precondition = "The logged-in user is the Head of the major Kỹ thuật phần mềm",
+            input = "file = .xlsx file with 1 row: lecturer GV003 Lê Minh Cường, email \"cuong.lm@tlu.edu.vn\", organization \"Trường Đại học Bách khoa Hà Nội\", major \"CNTT\" (another major), title \"PGS.TS.\"",
+            returns = "1 row processed with 1 error; only the organization error is reported (the major scope check is skipped for a row whose organization is invalid); nothing is saved",
+            log = "Đơn vị công tác không khớp với email (email @tlu.edu.vn phải là Trường Đại học Thủy lợi, email @gmail.com phải là trường khác)")
+    void UTC128_importTeachers_headOfMajorOrganizationError_skipScopeCheck() throws IOException {
+        MultipartFile file = buildTeacherExcel(List.of(
+                List.of("GV003", "Lê Minh", "Cường", "cuong.lm@tlu.edu.vn", "0911222333", HUST, "CNTT", "PGS.TS.")));
+        stubImportBase(ktpmHeadScope);
+
+        TeacherImportResponse response = teacherService.importTeachers(file);
+
+        assertThat(response.getErrorCount()).isEqualTo(1);
+        assertThat(response.getRowResults().get(0).getMessage()).isEqualTo(
+                "Đơn vị công tác không khớp với email (email @tlu.edu.vn phải là Trường Đại học Thủy lợi, email @gmail.com phải là trường khác)");
+        verify(accountRepository, never()).saveAll(anyList());
+    }
+
+    // updateTeacher(String id, TeacherUpdateRequest request)
+    @Test
+    @UnitTestCase(id = "UTC129", method = "updateTeacher", type = Type.NORMAL,
+            precondition = "The logged-in user is an Admin; lecturer Nguyễn Văn An (Tiến sĩ) exists; the catalog has no abbreviation \"GS.TS.\" but has the code PROFESSOR (Giáo sư)",
+            input = "id = \"200\" (internal number of lecturer Nguyễn Văn An)\n" +
+                    "request = {academicTitle: \"gs.ts\"}",
+            returns = "The title is matched by keyword and found by the code PROFESSOR; the lecturer is saved with the title Giáo sư")
+    void UTC129_updateTeacher_lowercaseGs_fallbackToCode() {
+        stubUpdateTitleBase("gs.ts");
+        given(academicTitleRepository.findByAbbreviation(eq("GS.TS."))).willReturn(Optional.empty());
+        given(academicTitleRepository.findByCode(eq("PROFESSOR"))).willReturn(Optional.of(titleGs));
+
+        teacherService.updateTeacher("200", TeacherUpdateRequest.builder().academicTitle("gs.ts").build());
+
+        assertThat(teacherAn.getAcademicTitle()).isSameAs(titleGs);
+    }
+
+    // updateTeacher(String id, TeacherUpdateRequest request)
+    @Test
+    @UnitTestCase(id = "UTC130", method = "updateTeacher", type = Type.NORMAL,
+            precondition = "The logged-in user is an Admin; lecturer Nguyễn Văn An (Tiến sĩ) exists; the catalog has no abbreviation \"ThS.\" but has the code MASTER (Thạc sĩ)",
+            input = "id = \"200\" (internal number of lecturer Nguyễn Văn An)\n" +
+                    "request = {academicTitle: \"ths\"}",
+            returns = "The title is matched by keyword and found by the code MASTER; the lecturer is saved with the title Thạc sĩ")
+    void UTC130_updateTeacher_lowercaseThs_fallbackToCode() {
+        stubUpdateTitleBase("ths");
+        given(academicTitleRepository.findByAbbreviation(eq("ThS."))).willReturn(Optional.empty());
+        given(academicTitleRepository.findByCode(eq("MASTER"))).willReturn(Optional.of(titleThs));
+
+        teacherService.updateTeacher("200", TeacherUpdateRequest.builder().academicTitle("ths").build());
+
+        assertThat(teacherAn.getAcademicTitle()).isSameAs(titleThs);
     }
 }

@@ -264,9 +264,9 @@ export function AssignStudentsWorkspace({
                     </div>
                     <div
                       className="text-[12px] text-slate-600 mt-0.5 truncate"
-                      title={s.topicTitle || 'Chưa cập nhật đề tài'}
+                      title={s.topicName || 'Chưa cập nhật đề tài'}
                     >
-                      {s.topicTitle || <span className="italic text-slate-400">Chưa cập nhật đề tài</span>}
+                      {s.topicName || <span className="italic text-slate-400">Chưa cập nhật đề tài</span>}
                     </div>
                   </label>
 

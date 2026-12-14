@@ -185,7 +185,7 @@ export function CouncilDetailDialog({
                         </span>
                       </div>
                       <div className="text-[11.5px] text-slate-500 truncate">
-                        {s.topicTitle || 'Chưa có đề tài'}
+                        {s.topicName || 'Chưa có đề tài'}
                       </div>
                     </div>
                   </div>

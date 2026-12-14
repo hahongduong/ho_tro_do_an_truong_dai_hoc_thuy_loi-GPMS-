@@ -2,6 +2,7 @@ package com.example.tlu_gpms_system.configuration.security;
 
 import jakarta.servlet.http.Cookie;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
@@ -26,7 +27,7 @@ import java.util.List;
 public class SecurityConfiguration {
 
     private final String[] PUBLIC_POST_ENDPOINT = {
-            "/login-postman", "/login", "/refresh-token", "/log-out"
+            "/login", "/refresh-token", "/log-out"
     };
     private final String[] PUBLIC_GET_ENDPOINT = {};
     // Handshake WebSocket bảng điểm bảo vệ: cho qua filter, xác thực JWT ở frame STOMP CONNECT
@@ -35,6 +36,10 @@ public class SecurityConfiguration {
     private final CustomJwtDecoder jwtDecoder;
     private final CustomAuthenticationEntryPoint authenticationEntryPoint;
     private final CustomAccessDeniedHandler accessDeniedHandler;
+
+    // Địa chỉ FE được gọi API: local mặc định Vite 5173/5174, production đọc từ APP_ALLOWED_ORIGINS
+    @Value("${app.allowed-origins:http://localhost:5173,http://localhost:5174}")
+    private String[] allowedOrigins;
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
@@ -75,8 +80,7 @@ public class SecurityConfiguration {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        // Hỗ trợ cả React chạy trên port 3000 lẫn Vite port 5173
-        configuration.setAllowedOriginPatterns(List.of("http://localhost:5173", "http://localhost:5174"));
+        configuration.setAllowedOriginPatterns(List.of(allowedOrigins));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         // FE đọc được tên file khi tải file export

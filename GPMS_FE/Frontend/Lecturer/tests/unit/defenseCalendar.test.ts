@@ -53,6 +53,7 @@ function slot(id: string, start: string | null, end: string | null, room = 'P.30
     scheduledByName: null,
     canSchedule: true,
     canUnschedule: true,
+    canAutoAssign: false,
   }
 }
 

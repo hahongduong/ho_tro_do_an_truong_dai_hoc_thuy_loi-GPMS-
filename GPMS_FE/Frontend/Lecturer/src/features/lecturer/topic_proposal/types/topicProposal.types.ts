@@ -63,12 +63,34 @@ export interface RawDeadlinesGroupedResponse {
 
 export type TopicProposalApprovalStatus = 'pending' | 'approved' | 'rejected'
 
-export type TopicProposalTabStatus = TopicTitleChangeStatus | ''
+/** 'UNSUBMITTED' = sinh viên chưa gửi tên đề tài nào; '' = Tất cả (mỗi sinh viên một dòng) */
+export type TopicProposalTabStatus = TopicTitleChangeStatus | 'UNSUBMITTED' | ''
+
+/** Dòng của sinh viên mình hướng dẫn nhưng chưa gửi yêu cầu tên đề tài nào */
+export interface TopicProposalNoRequestRow {
+  kind: 'NO_REQUEST'
+  topicPublicId: string
+  studentPublicId: string
+  studentCode: string
+  studentName: string
+  /** Tên đề tài hiện tại của đề tài (nếu đã có từ trước), null = chưa có tên */
+  currentTopicName: string | null
+}
+
+/** Một dòng trong bảng: đơn tên đề tài, hoặc sinh viên chưa gửi đơn */
+export type TopicProposalRow = TopicTitleHistoryResponse | TopicProposalNoRequestRow
+
+export function isNoRequestRow(row: TopicProposalRow): row is TopicProposalNoRequestRow {
+  return 'kind' in row && row.kind === 'NO_REQUEST'
+}
 
 export interface TopicProposalCounts {
   pending: number
   approved: number
   rejected: number
+  /** Số sinh viên chưa gửi tên đề tài */
+  unsubmitted: number
+  /** Số sinh viên (tab Tất cả) */
   all: number
 }
 

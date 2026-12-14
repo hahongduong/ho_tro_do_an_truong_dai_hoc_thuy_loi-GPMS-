@@ -58,6 +58,14 @@ public class DefenseSession {
     @Column(name = "end_time", nullable = false)
     LocalTime endTime;
 
+    // Chủ tịch / Thư ký "Chốt ca": từ lúc này phiếu chấm Hội đồng của sinh viên trong ca bị khóa (null = chưa chốt)
+    @Column(name = "finalized_at")
+    LocalDateTime finalizedAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "finalized_by")
+    Teacher finalizedBy;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "created_by")
     Teacher createdBy;
@@ -67,6 +75,10 @@ public class DefenseSession {
 
     @Column(name = "updated_at")
     LocalDateTime updatedAt;
+
+    public boolean isFinalized() {
+        return finalizedAt != null;
+    }
 
     @PrePersist
     protected void onCreate() {

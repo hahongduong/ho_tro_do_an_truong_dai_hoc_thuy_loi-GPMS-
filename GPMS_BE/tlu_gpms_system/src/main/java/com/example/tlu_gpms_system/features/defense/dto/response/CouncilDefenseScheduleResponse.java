@@ -36,6 +36,9 @@ public class CouncilDefenseScheduleResponse {
     LocalDateTime deadlineStartAt;
     LocalDateTime deadlineEndAt;
 
+    // Hết mốc GVPB_NOP_NHAN_XET (thời gian phản biện) mới được phân ca; null nếu chưa cấu hình
+    LocalDateTime reviewEndAt;
+
     // Vai trò của giảng viên đang đăng nhập trong Hội đồng
     CouncilMemberRole myRole;
     // Vai trò có permission CREATE_DEFENSE_SLOT, Hội đồng đã công bố và đã cấu hình mốc tổ chức bảo vệ

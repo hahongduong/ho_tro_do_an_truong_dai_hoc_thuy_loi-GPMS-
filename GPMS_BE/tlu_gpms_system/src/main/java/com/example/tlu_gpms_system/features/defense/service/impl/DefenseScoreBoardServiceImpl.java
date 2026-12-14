@@ -93,7 +93,8 @@ public class DefenseScoreBoardServiceImpl implements DefenseScoreBoardService {
 
         DefenseScoreSnapshot snapshot = scoreSnapshotService.load(assignment);
         return DefenseScoreBoardAssembler.toResponse(snapshot, me != null ? me.getId() : null,
-                access == ScoreBoardAccess.FULL, currentVersion(defenseAssignmentPublicId));
+                limitPendingExaminer(access, snapshot, me) == ScoreBoardAccess.FULL,
+                currentVersion(defenseAssignmentPublicId));
     }
 
     @Override
@@ -103,7 +104,7 @@ public class DefenseScoreBoardServiceImpl implements DefenseScoreBoardService {
         DefenseCouncil council = councilRepository.findWithDetailsByPublicId(councilPublicId)
                 .orElseThrow(() -> new AppException(ErrorCode.COUNCIL_NOT_FOUND));
         Teacher me = currentTeacherOrNull();
-        boolean full = resolveAccess(council, me) == ScoreBoardAccess.FULL;
+        ScoreBoardAccess councilAccess = resolveAccess(council, me);
         Long viewerId = me != null ? me.getId() : null;
 
         List<DefenseAssignment> assignments = assignmentRepository.findAllByCouncilIdWithTopicDetails(council.getId()).stream()
@@ -124,6 +125,7 @@ public class DefenseScoreBoardServiceImpl implements DefenseScoreBoardService {
             DefenseMinutes minutes = minutesByAssignment.get(a.getId());
             DefenseRevision revision = revisionByAssignment.get(a.getId());
             DefenseScoreSnapshot snapshot = scoreSnapshotService.load(a);
+            boolean full = limitPendingExaminer(councilAccess, snapshot, me) == ScoreBoardAccess.FULL;
             return CouncilScoreSummaryItemResponse.builder()
                     .defenseAssignmentPublicId(a.getPublicId())
                     .studentCode(topic.getStudent().getStudentCode())
@@ -144,7 +146,12 @@ public class DefenseScoreBoardServiceImpl implements DefenseScoreBoardService {
     @PreAuthorize(VIEWER_ROLES)
     @Transactional(readOnly = true)
     public ScoreBoardAccess resolveAccess(UUID defenseAssignmentPublicId) {
-        return resolveAccess(findAssignment(defenseAssignmentPublicId), currentTeacherOrNull());
+        DefenseAssignment assignment = findAssignment(defenseAssignmentPublicId);
+        Teacher me = currentTeacherOrNull();
+        ScoreBoardAccess access = resolveAccess(assignment, me);
+        return access == ScoreBoardAccess.FULL && me != null
+                ? limitPendingExaminer(access, scoreSnapshotService.load(assignment), me)
+                : access;
     }
 
     @Override
@@ -203,6 +210,11 @@ public class DefenseScoreBoardServiceImpl implements DefenseScoreBoardService {
         return councilPermissionService.hasPermission(membership, CouncilPermissionService.VIEW_COUNCIL_FINAL_SCORES)
                 ? ScoreBoardAccess.FULL
                 : ScoreBoardAccess.LIMITED;
+    }
+
+    // Kể cả Chủ tịch / Thư ký / TBM: đang là GVPB chưa nộp phiếu thì không được xem điểm hướng dẫn và điểm người khác
+    private ScoreBoardAccess limitPendingExaminer(ScoreBoardAccess access, DefenseScoreSnapshot snapshot, Teacher me) {
+        return me != null && snapshot.isExaminerPendingSubmit(me.getId()) ? ScoreBoardAccess.LIMITED : access;
     }
 
     private long currentVersion(UUID publicId) {

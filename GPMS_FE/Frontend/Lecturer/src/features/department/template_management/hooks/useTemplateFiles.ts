@@ -5,7 +5,7 @@ import { templateFileService } from '../services/templateFile.service'
 import type { TemplateFileCreateBody, TemplateFileListParams, TemplateFileUpdateBody } from '../types'
 
 /** Mã lỗi BE: tài liệu không tồn tại (người khác vừa xóa) */
-export const TEMPLATE_FILE_NOT_FOUND_CODE = 3067
+export const TEMPLATE_FILE_NOT_FOUND_CODE = 3071
 
 export const templateFileKeys = {
   all: ['department', 'templateFiles'] as const,

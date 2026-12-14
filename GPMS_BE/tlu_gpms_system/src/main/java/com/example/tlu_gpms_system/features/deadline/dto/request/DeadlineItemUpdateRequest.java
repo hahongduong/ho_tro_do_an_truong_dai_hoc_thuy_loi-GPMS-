@@ -29,8 +29,8 @@ public class DeadlineItemUpdateRequest {
     @NotNull(message = "START_DATE_REQUIRED")
     LocalDateTime startDate;
 
-    // Thời gian kết thúc (deadline) mới
-    @NotNull(message = "END_DATE_REQUIRED")
+    // Thời gian kết thúc (deadline) mới. Được để trống khi mốc chưa từng có giờ kết thúc (mốc mở từ giờ bắt đầu);
+    // service chặn xóa giờ đã lưu vì nhiều quy tắc khóa dựa vào giờ kết thúc (ví dụ khóa chấm điểm hướng dẫn)
     LocalDateTime endDate;
 
     // Trạng thái mốc (tùy chọn)

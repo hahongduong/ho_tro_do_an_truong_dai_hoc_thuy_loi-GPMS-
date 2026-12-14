@@ -1,0 +1,16 @@
+# Không đưa vào build context: thư viện, bản build cũ, cấu hình riêng máy, test, tài liệu
+node_modules
+dist
+*.local
+.env
+.env.development
+tests
+doc
+scripts
+.claude
+.agents
+.vscode
+.idea
+*.log
+Dockerfile
+.dockerignore

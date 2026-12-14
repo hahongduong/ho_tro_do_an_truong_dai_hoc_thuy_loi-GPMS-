@@ -35,7 +35,7 @@ const ITC313 = defineItc({
   procedure: '1. Đăng nhập vai trò Giảng viên phản biện.\n2. Mở màn hình "Phản biện" (/lecturer/defense/reviews).',
   expected:
     '1. Gọi GET /examiner-assignment/my với học kỳ hiện tại; HTTP 200, code = 1000.\n' +
-    '2. Hiển thị "Hiển thị <N> / <N> sinh viên" với N = số suất phản biện trả về; các tab "Tất cả", "Chưa chấm", "Đã chấm" có số lượng đúng theo trạng thái phiếu.\n' +
+    '2. Các tab "Tất cả" (N = số suất phản biện trả về), "Chưa chấm", "Đã chấm" có số lượng đúng theo trạng thái phiếu.\n' +
     '3. Mỗi sinh viên hiển thị họ tên và "<MSSV> · <mã hội đồng>".',
   precondition: PRE_GVPB,
 });
@@ -54,7 +54,7 @@ const ITC315 = defineItc({
   id: 'ITC315', feature: FEATURE, module: MODULE, sheet: SHEET, fn: FN_LIST,
   description: 'Kiểm tra tìm sinh viên phản biện theo MSSV',
   procedure: '1. Đăng nhập vai trò Giảng viên phản biện, mở màn hình "Phản biện".\n2. Nhập MSSV của một sinh viên được phân công vào ô "Tìm tên SV, MSSV, đề tài...".',
-  expected: '1. Hiển thị "Hiển thị 1 / <N> sinh viên"; chỉ còn sinh viên có MSSV đã nhập với đúng họ tên.',
+  expected: '1. Danh sách chỉ còn sinh viên có MSSV đã nhập với đúng họ tên.',
   precondition: PRE_GVPB,
 });
 
@@ -62,7 +62,7 @@ const ITC316 = defineItc({
   id: 'ITC316', feature: FEATURE, module: MODULE, sheet: SHEET, fn: FN_LIST,
   description: 'Kiểm tra tìm sinh viên phản biện với từ khóa không khớp',
   procedure: '1. Đăng nhập vai trò Giảng viên phản biện, mở màn hình "Phản biện".\n2. Nhập "KHONGTONTAI9999" vào ô tìm kiếm.',
-  expected: '1. Hiển thị "Không tìm thấy sinh viên nào phù hợp." và "Hiển thị 0 / <N> sinh viên".',
+  expected: '1. Hiển thị "Không tìm thấy sinh viên nào phù hợp.", không còn sinh viên nào trong danh sách.',
   precondition: PRE_GVPB,
 });
 
@@ -90,9 +90,9 @@ const ITC318 = defineItc({
 const ITC319 = defineItc({
   id: 'ITC319', feature: FEATURE, module: MODULE, sheet: SHEET, fn: FN_SCHEDULE,
   description: 'Kiểm tra khóa xếp lịch phản biện ngoài khung thời gian xếp lịch',
-  procedure: '1. Đăng nhập vai trò Giảng viên phản biện, mở màn hình "Phản biện".\n2. Bấm "Bảng danh sách", xem nút "Lịch PB" ở dòng một sinh viên.',
+  procedure: '1. Đăng nhập vai trò Giảng viên phản biện, mở màn hình "Phản biện".\n2. Bấm tab "Ca hẹn phản biện", xem nút "Xếp lịch chung".',
   expected:
-    '1. Nút "Lịch PB" bị khóa với chú thích "Ngoài khung thời gian xếp lịch".\n' +
+    '1. Nút "Xếp lịch chung" bị khóa, hiện "Hiện không có sinh viên nào xếp được lịch"; không có nút xếp / đổi lịch riêng từng sinh viên.\n' +
     '2. Không gọi PUT /examiner-assignment/{mã}/schedule; dữ liệu: lịch phản biện không đổi.',
   precondition: PRE_CLOSED,
 });
@@ -232,7 +232,6 @@ test.describe('Quản lý sinh viên phản biện (Giảng viên phản biện)
       const data = body.data as MyAssignment[];
       const n = data.length;
       const done = data.filter((a) => a.sheetStatus === 'SUBMITTED').length;
-      await expect(page.getByText(`Hiển thị ${n} / ${n} sinh viên`)).toBeVisible();
       await expect(page.getByRole('button', { name: `Tất cả ${n}` })).toBeVisible();
       await expect(page.getByRole('button', { name: `Chưa chấm ${n - done}` })).toBeVisible();
       await expect(page.getByRole('button', { name: `Đã chấm ${done}` })).toBeVisible();
@@ -247,7 +246,6 @@ test.describe('Quản lý sinh viên phản biện (Giảng viên phản biện)
       await openPage(page);
       const calls = trackRequests(page, ['GET'], (p) => p.endsWith('/examiner-assignment/my'));
       await page.getByRole('button', { name: /^Chưa chấm/ }).click();
-      await expect(page.getByText(`Hiển thị ${unsubmitted().length} / ${mine.length} sinh viên`)).toBeVisible();
       for (const a of unsubmitted()) await expect(itemOf(page, a)).toBeVisible();
       for (const a of submitted()) await expect(itemOf(page, a)).toHaveCount(0);
       expect(calls.sent).toBe(false);
@@ -257,7 +255,6 @@ test.describe('Quản lý sinh viên phản biện (Giảng viên phản biện)
       const a = mine[0];
       await openPage(page);
       await page.getByPlaceholder(SEARCH).fill(a.studentCode);
-      await expect(page.getByText(`Hiển thị 1 / ${mine.length} sinh viên`)).toBeVisible();
       await expect(itemOf(page, a)).toBeVisible();
       await expect(page.getByText(a.studentName, { exact: true }).first()).toBeVisible();
       for (const other of mine.filter((x) => x.studentCode !== a.studentCode)) {
@@ -269,7 +266,7 @@ test.describe('Quản lý sinh viên phản biện (Giảng viên phản biện)
       await openPage(page);
       await page.getByPlaceholder(SEARCH).fill('KHONGTONTAI9999');
       await expect(page.getByText('Không tìm thấy sinh viên nào phù hợp.').first()).toBeVisible();
-      await expect(page.getByText(`Hiển thị 0 / ${mine.length} sinh viên`)).toBeVisible();
+      for (const a of mine) await expect(itemOf(page, a)).toHaveCount(0);
     });
   });
 
@@ -336,11 +333,10 @@ test.describe('Quản lý sinh viên phản biện (Giảng viên phản biện)
       const before = await eaRow(a!.examinerAssignmentPublicId);
       await openPage(page);
       const puts = trackRequests(page, ['PUT'], (p) => /\/schedule$/.test(p));
-      await page.getByRole('button', { name: 'Bảng danh sách' }).click();
-      const row = page.getByRole('row').filter({ hasText: a!.studentCode });
-      const btn = row.getByRole('button', { name: 'Lịch PB' });
-      await expect(btn).toBeDisabled();
-      await expect(btn).toHaveAttribute('title', 'Ngoài khung thời gian xếp lịch');
+      await page.getByRole('button', { name: /Ca hẹn phản biện/ }).click();
+      await expect(page.getByRole('button', { name: /Xếp lịch chung/ })).toBeDisabled();
+      await expect(page.getByText('Hiện không có sinh viên nào xếp được lịch')).toBeVisible();
+      await expect(page.getByRole('button', { name: /^(Xếp lịch|Đổi lịch|Lịch PB)$/ })).toHaveCount(0);
       expect(puts.sent).toBe(false);
       expect(await eaRow(a!.examinerAssignmentPublicId)).toEqual(before);
     });

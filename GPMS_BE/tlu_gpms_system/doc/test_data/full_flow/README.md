@@ -200,7 +200,7 @@ Thư ký GV04 (hoặc chủ tịch GV03) phân GVPB: `PUT /defense-assignment/{i
 
 Mỗi GVPB (`GET /examiner-assignment/my`):
 
-1. Lên lịch: `PUT /examiner-assignment/{id}/schedule` `{ "reviewDate": "<hôm nay>", "reviewStartTime": "08:00", "reviewEndTime": "09:00", "reviewLocation": "P.305 C1" }`. Ngày ngoài mốc GVPB → lỗi.
+1. Lên lịch (chỉ có xếp lịch chung): `PUT /defense-council/{councilPublicId}/examiner-schedule` `{ "examinerAssignmentPublicIds": ["<id>", ...], "reviewDate": "<hôm nay>", "reviewStartTime": "08:00", "reviewEndTime": "09:00", "reviewLocation": "P.305 C1" }`. Ngày ngoài mốc GVPB → lỗi.
 2. Chấm phiếu và bấm **Nộp**: `PUT /examiner-assignment/{id}/evaluation`. Phiếu nộp chính là bản nhận xét phản biện, không cần tải file riêng. Đạt cần ≥ 5.5 (cho khoảng 7–8 điểm).
 3. Quyết định: `PATCH /examiner-assignment/{id}/decision` `{ "decision": "APPROVED" }`.
 

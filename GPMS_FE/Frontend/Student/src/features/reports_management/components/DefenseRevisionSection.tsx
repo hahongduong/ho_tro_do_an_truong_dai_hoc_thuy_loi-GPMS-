@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { AlertTriangle, Clock, FilePen, History, Upload } from 'lucide-react'
 import { useMyInfo } from '@/features/auth'
 import { Skeleton } from '@/shared/components/ui'
-import { cn, formatDate, formatStudentSubmittedFileName } from '@/shared/utils'
+import { cn, formatDate, formatStudentDocumentDisplayName } from '@/shared/utils'
 import { useMyDefenseRevision, useSubmitDefenseRevision } from '../hooks/useDefenseRevision'
 import { isSafeReportFileUrl } from '../services/reports.service'
 import type {
@@ -19,7 +19,7 @@ const STATUS_STYLE: Record<DefenseRevisionStatus, { label: string; className: st
   SUBMITTED: { label: 'Đã nộp, chờ duyệt', className: 'bg-blue-50 text-[#1565C0] border-blue-200' },
   APPROVED: { label: 'Đã duyệt', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   RETURNED: { label: 'Bị trả lại', className: 'bg-rose-50 text-rose-700 border-rose-200' },
-  OVERDUE: { label: 'Quá hạn', className: 'bg-slate-100 text-slate-600 border-slate-300' },
+  OVERDUE: { label: 'Quá hạn – Không đạt', className: 'bg-rose-50 text-rose-700 border-rose-200' },
 }
 
 function StatusBadge({ status }: { status: DefenseRevisionStatus }) {
@@ -63,12 +63,12 @@ function getLockedReason(revision: DefenseRevisionResponse): string | null {
     case 'APPROVED':
       return 'Bản sửa đã được duyệt. Đồ án của bạn đã hoàn thành.'
     case 'OVERDUE':
-      return 'Đã hết hạn nộp báo cáo sau bảo vệ.'
+      return 'Đã hết hạn mà bản sửa chưa được duyệt. Đồ án bị ghi nhận Không đạt (đình chỉ).'
     default:
-      if (!revision.deadlineEndAt) return 'Hạn nộp sẽ được thông báo sau.'
       if (revision.deadlineStartAt && new Date(revision.deadlineStartAt) > new Date()) {
         return 'Chưa đến thời gian nộp báo cáo sau bảo vệ.'
       }
+      if (!revision.deadlineEndAt) return 'Hạn nộp sẽ được thông báo sau.'
       return 'Đã hết hạn nộp báo cáo sau bảo vệ.'
   }
 }
@@ -147,7 +147,7 @@ export const DefenseRevisionSection: React.FC = () => {
         {/* Yêu cầu của Hội đồng */}
         <div className="space-y-2">
           <div className="text-slate-500">
-            Hội đồng <strong className="text-slate-800">{revision.councilCode}</strong> yêu cầu chỉnh sửa:
+            <strong className="text-slate-800">{revision.councilName || `Hội đồng ${revision.councilCode}`}</strong> yêu cầu chỉnh sửa:
           </div>
           <p className="whitespace-pre-line wrap-break-word text-slate-800 leading-relaxed bg-slate-50 rounded-lg p-3 border border-slate-200/70">
             {revision.requirement}
@@ -159,7 +159,9 @@ export const DefenseRevisionSection: React.FC = () => {
               <strong className="text-slate-900">
                 {revision.deadlineEndAt
                   ? `${revision.deadlineStartAt ? `${formatDate(revision.deadlineStartAt, 'full')} – ` : ''}${formatDate(revision.deadlineEndAt, 'full')}`
-                  : 'Sẽ được thông báo sau'}
+                  : revision.deadlineStartAt
+                    ? `Từ ${formatDate(revision.deadlineStartAt, 'full')} (chưa có hạn cuối)`
+                    : 'Sẽ được thông báo sau'}
               </strong>
             </span>
           </div>
@@ -169,7 +171,9 @@ export const DefenseRevisionSection: React.FC = () => {
                 'text-[11.5px] font-medium rounded-md px-2.5 py-1.5 border leading-snug',
                 revision.status === 'APPROVED'
                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                  : 'bg-amber-50 text-amber-800 border-amber-200',
+                  : revision.status === 'OVERDUE'
+                    ? 'bg-rose-50 text-rose-800 border-rose-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200',
               )}
             >
               {lockedReason}
@@ -188,8 +192,9 @@ export const DefenseRevisionSection: React.FC = () => {
                 <span className="text-slate-500 shrink-0">Báo cáo đã sửa:</span>
                 <FileLink
                   url={revision.revisedReportFile}
-                  name={formatStudentSubmittedFileName(
+                  name={formatStudentDocumentDisplayName(
                     studentDisplayName,
+                    'report',
                     revision.revisedReportFileName || 'Báo cáo',
                   )}
                   fallback="Báo cáo"
@@ -259,8 +264,9 @@ export const DefenseRevisionSection: React.FC = () => {
                       <div>
                         <FileLink
                           url={h.revisedReportFile}
-                          name={formatStudentSubmittedFileName(
+                          name={formatStudentDocumentDisplayName(
                             studentDisplayName,
+                            'report',
                             h.revisedReportFileName || 'Báo cáo',
                           )}
                           fallback="Báo cáo"

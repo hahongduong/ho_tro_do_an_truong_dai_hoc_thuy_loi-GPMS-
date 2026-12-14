@@ -1,5 +1,6 @@
 package com.example.tlu_gpms_system.features.registration.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 
@@ -18,6 +19,9 @@ public class AdvisorAssignmentWorkspaceResponse {
     String semesterName;
     String academicYear;
     String term;
+    // Lombok sinh getter isLocked() → Jackson mặc định đặt tên JSON là "locked", FE đọc "isLocked"
+    // nên luôn thấy chưa khóa. Ghi rõ tên JSON để khớp FE.
+    @JsonProperty("isLocked")
     boolean isLocked;
     LocalDateTime lockedAt;
     String lockedByName;

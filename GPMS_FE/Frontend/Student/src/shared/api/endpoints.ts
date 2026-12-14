@@ -46,6 +46,10 @@ export const API_ENDPOINTS = {
     // GET ?semesterId=... : các mốc thời hạn của học kỳ, gom theo 3 giai đoạn
     base: '/api/v1/deadlines',
   },
+  timeline: {
+    // GET: lộ trình 5 giai đoạn của học kỳ hiện tại (StudentTimelineController)
+    student: '/student-timeline',
+  },
   major: {
     base: '/major',
   },

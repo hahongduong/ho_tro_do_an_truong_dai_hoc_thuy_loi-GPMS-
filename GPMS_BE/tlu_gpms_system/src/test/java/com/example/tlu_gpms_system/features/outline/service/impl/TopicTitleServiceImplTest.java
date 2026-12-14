@@ -1379,14 +1379,14 @@ class TopicTitleServiceImplTest {
     // reviewTopicTitle(UUID historyPublicId, TopicTitleReviewRequest request)
     @Test
     @UnitTestCase(id = "UTC044", method = "reviewTopicTitle", type = Type.ABNORMAL,
-            precondition = "Main supervisor Nguyễn Văn Minh is logged in; a pending initial title request exists, but the deadline has no end date configured",
+            precondition = "Main supervisor Nguyễn Văn Minh is logged in; a pending initial title request exists, but the deadline has no start date configured",
             input = "historyPublicId = pending initial title request of student Lê Trung Đức\n" +
                     "request = {decision: APPROVED}",
             exception = "Chưa cấu hình thời hạn nộp đề cương và cập nhật tên đề tài cho học kỳ này")
-    void UTC044_reviewTopicTitle_deadlineMissingEndDate_throwDeadlineNotFound() {
+    void UTC044_reviewTopicTitle_deadlineMissingStartDate_throwDeadlineNotFound() {
         ThesisTopic topic = buildTopic(540L, ThesisStage.STAGE_1_ADVISOR_ASSIGNED, TopicStatus.IN_PROGRESS, null);
         TopicTitleHistory history = buildHistory(614L, topic, null, "Hệ thống quản lý đồ án tốt nghiệp", TopicTitleChangeStatus.PENDING);
-        SemesterDeadline incompleteDeadline = buildDeadline(LocalDateTime.now().minusDays(1), null, DeadlineStatus.IN_PROGRESS);
+        SemesterDeadline incompleteDeadline = buildDeadline(null, LocalDateTime.now().plusDays(1), DeadlineStatus.IN_PROGRESS);
         TopicTitleReviewRequest request = TopicTitleReviewRequest.builder().decision(TopicTitleChangeStatus.APPROVED).build();
 
         given(authenticationService.getAccountInfo()).willReturn(mainLecturerAccount);

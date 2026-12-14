@@ -74,6 +74,13 @@ function formatDurationByHoursMinutes(totalMinutes: number): string {
   return `${minutes} phút`
 }
 
+/** Trạng thái mốc mà khi nộp báo cáo không chặn: chưa tới giờ bắt đầu / chưa thiết lập / để trống giờ bắt đầu. */
+const REPORT_SUBMIT_UNRESTRICTED_STATUSES = new Set(['NOT_STARTED', 'NOT_CONFIGURED', 'INACTIVE'])
+
+function isReportSubmitUnrestricted(status?: string | null): boolean {
+  return !status || REPORT_SUBMIT_UNRESTRICTED_STATUSES.has(status)
+}
+
 /**
  * Định dạng thông tin hạn nộp báo cáo theo UI dạng 1 ô (giống Hạn đăng ký):
  * gồm khoảng ngày giờ (`HH:mm dd/MM/yyyy`) và badge đếm ngược theo ngày/giờ/phút.
@@ -88,10 +95,11 @@ export function getReportDeadlineBoxDisplay(
       ? `${startText} – ${endText}`
       : endText
         ? `Đến ${endText}`
-        : 'Chưa thiết lập'
+        : startText
+          ? `Từ ${startText} (chưa có hạn cuối)`
+          : 'Chưa thiết lập'
 
-  const status = report?.deadlineStatus
-  if (!report || !status || status === 'NOT_CONFIGURED') {
+  if (!report) {
     return {
       rangeText: 'Chưa thiết lập',
       countdownLabel: 'Chưa thiết lập',
@@ -99,14 +107,9 @@ export function getReportDeadlineBoxDisplay(
     }
   }
 
-  if (status === 'INACTIVE') {
-    return {
-      rangeText,
-      countdownLabel: 'Chưa kích hoạt',
-      badgeClassName: 'bg-slate-100 text-slate-600',
-    }
-  }
-
+  // Nộp báo cáo không kiểm tra giờ bắt đầu: mốc chưa mở / chưa thiết lập / để trống giờ bắt đầu
+  // được coi như đang mở, chỉ xét giờ kết thúc nếu có
+  const status = isReportSubmitUnrestricted(report.deadlineStatus) ? 'OPEN' : report.deadlineStatus
   const now = Date.now()
   const parsedStart = parseDate(report.deadlineStartDate)
   const parsedEnd = parseDate(report.deadlineEndDate)
@@ -175,7 +178,7 @@ export function getReportDeadlineBoxDisplay(
       }
     }
     return {
-      rangeText,
+      rangeText: startText || endText ? rangeText : 'Không giới hạn thời gian',
       countdownLabel: 'Đang mở',
       badgeClassName: 'bg-blue-50 text-[#1565C0]',
     }
@@ -195,11 +198,10 @@ export function getReportDeadlineBoxDisplay(
 export function getReportDeadlineDisplay(
   report?: ReportDeadlineInput | null,
 ): ReportDeadlineDisplay {
-  const status = report?.deadlineStatus
   const start = formatDate(report?.deadlineStartDate, 'full')
   const end = formatDate(report?.deadlineEndDate, 'full')
 
-  if (!report || !status || status === 'NOT_CONFIGURED' || status === 'INACTIVE' || !end) {
+  if (!report) {
     return {
       text: 'Chưa có',
       badgeText: null,
@@ -210,10 +212,27 @@ export function getReportDeadlineDisplay(
     }
   }
 
+  // Nộp báo cáo không kiểm tra giờ bắt đầu: mốc chưa mở / chưa thiết lập / để trống giờ bắt đầu
+  // được coi như đang mở; có giờ kết thúc mà đã quá thì khóa
+  const parsedEnd = parseDate(report.deadlineEndDate)
+  const isUnrestricted = isReportSubmitUnrestricted(report.deadlineStatus)
+  const status =
+    isUnrestricted && parsedEnd && Date.now() > parsedEnd.getTime()
+      ? 'CLOSED'
+      : isUnrestricted
+        ? 'OPEN'
+        : report.deadlineStatus
+
   switch (status) {
     case 'OPEN':
       return {
-        text: start ? `Từ ${start} đến ${end}` : `Hạn chót: ${end}`,
+        text: !start && !end
+          ? 'Không giới hạn thời gian'
+          : !end
+          ? `Từ ${start} (chưa có hạn cuối)`
+          : start
+            ? `Từ ${start} đến ${end}`
+            : `Hạn chót: ${end}`,
         badgeText: 'Đang mở',
         badgeClassName: 'bg-emerald-50 text-emerald-700 border-emerald-200',
         toneClassName: 'text-slate-900',
@@ -222,7 +241,7 @@ export function getReportDeadlineDisplay(
       }
     case 'NOT_STARTED':
       return {
-        text: start ? `Mở từ ${start} – Đóng lúc ${end}` : `Đóng lúc ${end}`,
+        text: !end ? `Mở từ ${start}` : start ? `Mở từ ${start} – Đóng lúc ${end}` : `Đóng lúc ${end}`,
         badgeText: 'Chưa mở',
         badgeClassName: 'bg-amber-50 text-amber-700 border-amber-200',
         toneClassName: 'text-slate-700',
@@ -233,7 +252,7 @@ export function getReportDeadlineDisplay(
       }
     case 'EXTENDED':
       return {
-        text: end,
+        text: end || 'Đã hết hạn',
         badgeText: 'Đã hết hạn',
         badgeClassName: 'bg-rose-50 text-rose-700 border-rose-200',
         toneClassName: 'text-rose-700',
@@ -244,12 +263,14 @@ export function getReportDeadlineDisplay(
     case 'CLOSED':
     default:
       return {
-        text: end,
+        text: end || 'Đã hết hạn',
         badgeText: 'Đã hết hạn',
         badgeClassName: 'bg-rose-50 text-rose-700 border-rose-200',
         toneClassName: 'text-rose-700',
         isOpenForStudent: false,
-        lockedReason: `Thời hạn nộp báo cáo Final đã kết thúc (${end}).`,
+        lockedReason: end
+          ? `Thời hạn nộp báo cáo Final đã kết thúc (${end}).`
+          : 'Thời hạn nộp báo cáo Final đã kết thúc.',
       }
   }
 }

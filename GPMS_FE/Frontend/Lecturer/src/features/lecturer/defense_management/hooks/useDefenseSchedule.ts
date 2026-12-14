@@ -3,13 +3,16 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
 } from '@tanstack/react-query'
 import { toast } from '@/shared/components/feedback/toast.store'
 import { isApiError } from '@/shared/types'
 import { defenseScheduleService } from '../services/defenseSchedule.service'
+import { defenseEvaluationKeys } from './useDefenseEvaluation'
 import {
   DEFENSE_SCHEDULE_ERROR_MAP,
-  type DefenseSessionRequest,
+  type AutoDefenseSessionsRequest,
+  type UpdateDefenseSessionRequest,
   type ScheduleDefenseSlotRequest,
 } from '../types'
 
@@ -17,6 +20,14 @@ export const defenseScheduleKeys = {
   all: ['lecturer', 'defense-schedule'] as const,
   council: (councilPublicId: string) =>
     [...defenseScheduleKeys.all, 'council', councilPublicId] as const,
+}
+
+// Ca bảo vệ / xếp ca thay đổi: làm mới cả Lịch bảo vệ lẫn màn Chấm điểm (danh sách ca + sinh viên chưa xếp ca)
+function invalidateCouncilSchedule(queryClient: QueryClient, councilPublicId: string) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: defenseScheduleKeys.council(councilPublicId) }),
+    queryClient.invalidateQueries({ queryKey: defenseEvaluationKeys.gradingBoard(councilPublicId) }),
+  ])
 }
 
 export function getDefenseScheduleErrorMessage(error: unknown): string {
@@ -64,12 +75,13 @@ export function useScheduleDefenseSlot(councilPublicId: string) {
       ),
     onSuccess: () => {
       toast.success('Xếp ca bảo vệ thành công')
-      void queryClient.invalidateQueries({
-        queryKey: defenseScheduleKeys.council(councilPublicId),
-      })
+      // Trả promise: ô chọn ca chỉ mở lại khi đã có dữ liệu mới (số thứ tự vừa cấp)
+      return invalidateCouncilSchedule(queryClient, councilPublicId)
     },
     onError: (error) => {
       toast.error(getDefenseScheduleErrorMessage(error))
+      // Dữ liệu đang hiện có thể đã cũ (trùng số thứ tự do người khác vừa xếp)
+      return invalidateCouncilSchedule(queryClient, councilPublicId)
     },
   })
 }
@@ -85,9 +97,7 @@ export function useUnscheduleDefenseSlot(councilPublicId: string) {
       }),
     onSuccess: () => {
       toast.success('Gỡ ca bảo vệ thành công')
-      void queryClient.invalidateQueries({
-        queryKey: defenseScheduleKeys.council(councilPublicId),
-      })
+      void invalidateCouncilSchedule(queryClient, councilPublicId)
     },
     onError: (error) => {
       toast.error(getDefenseScheduleErrorMessage(error))
@@ -95,56 +105,34 @@ export function useUnscheduleDefenseSlot(councilPublicId: string) {
   })
 }
 
-// 4. Hook xếp ca hàng loạt TUẦN TỰ (Sequential)
-// FE gọi PUT lần lượt cho từng sinh viên, KHÔNG gọi song song, để backend không báo chồng giờ
-export function useBatchScheduleDefenseSlots(councilPublicId: string) {
+// Hook tạo nhiều ca và xếp sinh viên trong 1 lần; lỗi hiển thị ngay trong hộp thoại
+export function useAutoCreateDefenseSessions(councilPublicId: string) {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async (
-      items: Array<{
-        defenseAssignmentPublicId: string
-        data: ScheduleDefenseSlotRequest
-      }>,
-    ) => {
-      for (const item of items) {
-        await defenseScheduleService.scheduleDefenseSlot(
-          item.defenseAssignmentPublicId,
-          item.data,
-          { skipErrorToast: true },
-        )
-      }
-    },
-    onSuccess: (_, variables) => {
-      toast.success(`Đã xếp ca thành công cho ${variables.length} sinh viên!`)
-      void queryClient.invalidateQueries({
-        queryKey: defenseScheduleKeys.council(councilPublicId),
-      })
-    },
-    onError: (error) => {
-      toast.error(getDefenseScheduleErrorMessage(error))
-      void queryClient.invalidateQueries({
-        queryKey: defenseScheduleKeys.council(councilPublicId),
-      })
+    mutationFn: (data: AutoDefenseSessionsRequest) =>
+      defenseScheduleService.autoCreateSessions(councilPublicId, data),
+    onSuccess: (message) => {
+      toast.success(message ?? 'Đã tạo ca và chia sinh viên')
+      void invalidateCouncilSchedule(queryClient, councilPublicId)
     },
   })
 }
 
-// 6. Hook tạo ca bảo vệ (tên tùy chỉnh)
-export function useCreateDefenseSession(councilPublicId: string) {
+// Hook sửa tên, ngày giờ ca (giờ của sinh viên trong ca đổi theo); lỗi hiển thị ngay trong hộp thoại
+export function useUpdateDefenseSession(councilPublicId: string) {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: (data: DefenseSessionRequest) =>
-      defenseScheduleService.createDefenseSession(councilPublicId, data),
+    mutationFn: ({ sessionPublicId, data }: { sessionPublicId: string; data: UpdateDefenseSessionRequest }) =>
+      defenseScheduleService.updateDefenseSession(councilPublicId, sessionPublicId, data),
     onSuccess: () => {
-      toast.success('Tạo ca bảo vệ thành công')
-      void queryClient.invalidateQueries({
-        queryKey: defenseScheduleKeys.council(councilPublicId),
-      })
+      toast.success('Cập nhật ca bảo vệ thành công')
+      void invalidateCouncilSchedule(queryClient, councilPublicId)
     },
-    onError: (error) => {
-      toast.error(getDefenseScheduleErrorMessage(error))
+    // Lỗi (ví dụ ca vừa bị người khác sửa): tải lại để mở lại hộp thấy thông tin mới
+    onError: () => {
+      void invalidateCouncilSchedule(queryClient, councilPublicId)
     },
   })
 }
@@ -158,39 +146,10 @@ export function useDeleteDefenseSession(councilPublicId: string) {
       defenseScheduleService.deleteDefenseSession(sessionPublicId),
     onSuccess: () => {
       toast.success('Xóa ca bảo vệ thành công')
-      void queryClient.invalidateQueries({
-        queryKey: defenseScheduleKeys.council(councilPublicId),
-      })
+      void invalidateCouncilSchedule(queryClient, councilPublicId)
     },
     onError: (error) => {
       toast.error(getDefenseScheduleErrorMessage(error))
-    },
-  })
-}
-
-// 5. Hook đặt lại lịch bảo vệ của Hội đồng (gỡ toàn bộ ca đã xếp tuần tự)
-export function useResetCouncilSchedule(councilPublicId: string) {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: async (defenseAssignmentPublicIds: string[]) => {
-      for (const id of defenseAssignmentPublicIds) {
-        await defenseScheduleService.unscheduleDefenseSlot(id, {
-          skipErrorToast: true,
-        })
-      }
-    },
-    onSuccess: () => {
-      toast.success('Đã đặt lại toàn bộ lịch bảo vệ của hội đồng')
-      void queryClient.invalidateQueries({
-        queryKey: defenseScheduleKeys.council(councilPublicId),
-      })
-    },
-    onError: (error) => {
-      toast.error(getDefenseScheduleErrorMessage(error))
-      void queryClient.invalidateQueries({
-        queryKey: defenseScheduleKeys.council(councilPublicId),
-      })
     },
   })
 }

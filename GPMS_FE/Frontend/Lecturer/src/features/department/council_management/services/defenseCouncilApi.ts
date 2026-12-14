@@ -7,7 +7,7 @@ import type {
   CouncilListResponse,
   CreateCouncilBatchRequest,
   UpdateCouncilLocationRequest,
-  UpdateCommonDefenseDateRequest,
+  UpdateCouncilTimeRequest,
   CandidateTeacher,
   CandidateTeacherParams,
   UpdateCouncilMembersRequest,
@@ -70,12 +70,14 @@ export const defenseCouncilApi = {
   },
 
   /**
-   * 3b. PATCH /defense-council/defense-date — sửa ngày bảo vệ chung
+   * 3b. PATCH /defense-council/{id}: sửa ngày giờ bảo vệ của 1 hội đồng.
+   * skipErrorToast để hộp sửa tự hiện lỗi (ví dụ ngoài mốc tổ chức bảo vệ, ca không còn hợp lệ)
    */
-  async updateCommonDefenseDate(data: UpdateCommonDefenseDateRequest): Promise<DefenseCouncil[]> {
-    const res = await apiClient.patch<ApiResponse<DefenseCouncil[]>>(
-      DEFENSE_COUNCIL_ENDPOINTS.DEFENSE_DATE,
+  async updateTime(councilPublicId: string, data: UpdateCouncilTimeRequest): Promise<DefenseCouncil> {
+    const res = await apiClient.patch<ApiResponse<DefenseCouncil>>(
+      DEFENSE_COUNCIL_ENDPOINTS.DETAIL(councilPublicId),
       data,
+      { skipErrorToast: true },
     )
     return res.data.data
   },

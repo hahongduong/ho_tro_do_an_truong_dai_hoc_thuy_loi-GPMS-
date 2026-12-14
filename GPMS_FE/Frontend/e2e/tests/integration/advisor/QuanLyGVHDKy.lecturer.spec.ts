@@ -425,7 +425,7 @@ test.describe('GVHD của kỳ (Trưởng bộ môn)', () => {
       await openPage(page);
       const resPromise = page.waitForResponse((r) => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/api/advisors/export'));
       const downloadPromise = page.waitForEvent('download');
-      await page.getByRole('button', { name: 'Export File (.xlsx)' }).click();
+      await page.getByRole('button', { name: 'Export file' }).click();
       const res = await resPromise;
       expect(new URL(res.url()).searchParams.get('semesterId')).toBe(semesterId);
       expect(res.status()).toBe(200);

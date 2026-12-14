@@ -48,7 +48,7 @@ const ITC184 = defineItc({
   procedure: '1. Đăng nhập vai trò Trưởng bộ môn.\n2. Mở màn hình "Hội đồng bảo vệ", xem tab "Danh sách hội đồng".',
   expected:
     '1. Giao diện tải mốc thời hạn của học kỳ (GET /api/v1/deadlines, HTTP 200, code = 1000), mốc "Thành lập hội đồng" chưa có thời gian.\n' +
-    '2. Hiển thị cảnh báo "Mốc \\"Thành lập hội đồng\\" chưa được thiết lập cho học kỳ này."; nút "Tạo hội đồng" và "Sửa ngày bảo vệ chung" bị khóa; ô phòng bảo vệ của "HD KTPM 02" bị khóa; không có nút xóa hội đồng.',
+    '2. Hiển thị cảnh báo "Mốc \\"Thành lập hội đồng\\" chưa được thiết lập cho học kỳ này."; nút "Tạo hội đồng" bị khóa; không có nút "Sửa ngày giờ bảo vệ"; ô phòng bảo vệ của "HD KTPM 02" bị khóa; không có nút xóa hội đồng.',
   precondition: PRE_BASE,
 });
 
@@ -206,7 +206,7 @@ test.describe('Hội đồng bảo vệ (Trưởng bộ môn)', () => {
 
       await expect(page.getByText(BLOCK_BANNER)).toBeVisible();
       await expect(page.getByRole('button', { name: 'Tạo hội đồng' })).toBeDisabled();
-      await expect(page.getByRole('button', { name: 'Sửa ngày bảo vệ chung' })).toBeDisabled();
+      await expect(page.getByRole('button', { name: /^Sửa ngày giờ bảo vệ/ })).toHaveCount(0);
       await expect(page.getByLabel('Phòng bảo vệ của HD KTPM 02')).toBeDisabled();
       await expect(page.getByRole('button', { name: /^Xóa HD KTPM/ })).toHaveCount(0);
     });

@@ -192,20 +192,22 @@ describe('getReportDeadlineDisplay & getFinalReportSubmitState', () => {
         deadlineEndDate: null,
       }),
     ).toMatchObject({
-      text: 'Chưa có',
-      badgeText: null,
-      isOpenForStudent: false,
+      // Mốc chưa thiết lập: không giới hạn thời gian, sinh viên vẫn nộp được
+      text: 'Không giới hạn thời gian',
+      badgeText: 'Đang mở',
+      isOpenForStudent: true,
     })
 
+    // Nộp báo cáo không kiểm tra giờ bắt đầu: mốc chưa mở (giờ kết thúc ở tương lai) vẫn cho nộp
     expect(
       getReportDeadlineDisplay({
         deadlineStatus: 'NOT_STARTED',
-        deadlineStartDate: '2026-11-15T00:00:00',
-        deadlineEndDate: '2026-11-25T23:59:59',
+        deadlineStartDate: '2999-11-15T00:00:00',
+        deadlineEndDate: '2999-11-25T23:59:59',
       }),
     ).toMatchObject({
-      badgeText: 'Chưa mở',
-      isOpenForStudent: false,
+      badgeText: 'Đang mở',
+      isOpenForStudent: true,
     })
 
     expect(

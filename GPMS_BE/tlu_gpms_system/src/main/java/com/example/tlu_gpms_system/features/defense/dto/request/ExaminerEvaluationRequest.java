@@ -15,8 +15,8 @@ import java.util.List;
  * GVPB lưu nháp / nộp phiếu chấm phản biện (EXAMINER).
  * - submit = false: "Lưu nháp" (được bỏ trống tiêu chí).
  * - submit = true: "Lưu" chính thức (phải chấm đủ tiêu chí). Trong khung chấm vẫn được nộp lại để sửa điểm.
- * - decision: tùy chọn, gửi kèm để cập nhật quyết định Đồng ý / Không đồng ý trong cùng 1 lần lưu
- *   (null = giữ nguyên quyết định hiện tại).
+ * - decision: KHÔNG dùng để đặt quyết định. Quyết định tự xác định theo điểm phiếu khi nộp (từ 5.5 là đồng ý).
+ *   Trong buổi bảo vệ, gửi quyết định khác quyết định hiện tại vẫn bị từ chối.
  */
 @Getter
 @Setter

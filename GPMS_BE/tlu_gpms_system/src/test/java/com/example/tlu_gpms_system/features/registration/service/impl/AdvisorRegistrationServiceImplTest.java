@@ -1781,8 +1781,8 @@ class AdvisorRegistrationServiceImplTest {
     @UnitTestCase(id = "UTC054", method = "getRegistrationOverview", type = Type.BOUNDARY,
             precondition = "Advisor assignment in Học kỳ 1 năm học 2025-2026 is not locked, and the configured registration deadline has a start date but no end date",
             input = "semesterPublicId = Học kỳ 1 năm học 2025-2026",
-            returns = "Overview reports an inactive deadline with status INACTIVE, no deadline name, and unlocked assignment status")
-    void UTC054_getRegistrationOverview_partialDeadlineDates_returnInactiveStatus() {
+            returns = "Overview reports an active deadline with status OPEN (no end date yet), no deadline name, and unlocked assignment status")
+    void UTC054_getRegistrationOverview_deadlineWithoutEndDate_returnOpenStatus() {
         SemesterDeadline partialDeadline = SemesterDeadline.builder()
                 .id(405L)
                 .semester(ongoingSemester)
@@ -1799,8 +1799,8 @@ class AdvisorRegistrationServiceImplTest {
         RegistrationOverviewResponse result = advisorRegistrationService.getRegistrationOverview(ongoingSemester.getPublicId());
 
         assertThat(result.getDeadlineName()).isNull();
-        assertThat(result.getDeadlineActive()).isFalse();
-        assertThat(result.getDeadlineStatus()).isEqualTo("INACTIVE");
+        assertThat(result.getDeadlineActive()).isTrue();
+        assertThat(result.getDeadlineStatus()).isEqualTo("OPEN");
         assertThat(result.getIsAssignmentLocked()).isFalse();
     }
 
